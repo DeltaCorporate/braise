@@ -1,0 +1,38 @@
+# A tag v1.2.3 publishes the image and the launcher for machines without Docker.
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./cmd/... ./internal/... && go test ./...
+      - uses: docker/setup-buildx-action@v3
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image=ghcr.io/deltacorporate/braise
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" \
+            --provenance=true --sbom=true -t "$image:$version" -t "$image:${version%%.*}" --push .
+      - name: Launcher
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath \
+              -ldflags "-s -w -X github.com/DeltaCorporate/braise/internal/brand.Version=${GITHUB_REF_NAME#v}" \
+              -o "dist/braise-${target%/*}-${target#*/}" ./cmd/braise
+          done
+          cd dist && sha256sum * > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -25,6 +25,7 @@ jobs:
           node-version: 24
       - run: make check
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: (cd web && pnpm audit) && (cd e2e && pnpm audit)
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
