@@ -124,12 +124,14 @@ func finish(conn *websocket.Conn, ctx context.Context) {
 	conn.CloseNow()
 }
 
-func send(ctx context.Context, conn *websocket.Conn, v any) error {
+// send does not take the connection's context: cancelling a write drops the connection before
+// the close code is sent.
+func send(conn *websocket.Conn, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	return conn.Write(ctx, websocket.MessageText, data)
 }
@@ -143,7 +145,7 @@ func keepAlive(ctx context.Context, conn *websocket.Conn, cancel context.CancelC
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			pctx, stop := context.WithTimeout(ctx, writeTimeout)
+			pctx, stop := context.WithTimeout(context.Background(), writeTimeout)
 			err := conn.Ping(pctx)
 			stop()
 			if err != nil {
@@ -231,7 +233,7 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if state != nil || first {
-			if err := send(ctx, conn, proto.Down{Now: s.clock.Now().UnixMilli(), State: state}); err != nil {
+			if err := send(conn, proto.Down{Now: s.clock.Now().UnixMilli(), State: state}); err != nil {
 				return
 			}
 			etag, first = next, false
@@ -272,7 +274,7 @@ func (s *Server) liveSocket(w http.ResponseWriter, r *http.Request) {
 		s.hub.mu.Unlock()
 	}()
 	go keepAlive(ctx, conn, cancel)
-	if err := send(ctx, conn, map[string]any{"envs": []int64{}}); err != nil {
+	if err := send(conn, map[string]any{"envs": []int64{}}); err != nil {
 		return
 	}
 	for {
@@ -301,7 +303,7 @@ func (s *Server) liveSocket(w http.ResponseWriter, r *http.Request) {
 		if len(envs) == 0 {
 			continue
 		}
-		if err := send(ctx, conn, map[string]any{"envs": envs}); err != nil {
+		if err := send(conn, map[string]any{"envs": envs}); err != nil {
 			return
 		}
 	}
