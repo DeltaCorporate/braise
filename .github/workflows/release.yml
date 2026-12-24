@@ -35,7 +35,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           image=ghcr.io/deltacorporate/braise
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" \
-            --provenance=true --sbom=true -t "$image:$version" -t "$image:${version%%.*}" --push .
+            --provenance=true --sbom=true -t "$image:$version" -t "$image:${version%.*}" -t "$image:${version%%.*}" --push .
       - name: Launcher
         run: |
           mkdir dist
@@ -45,6 +45,6 @@ jobs:
               -o "dist/braise-${target%/*}-${target#*/}" ./cmd/braise
           done
           cd dist && sha256sum * > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+      - run: gh release create "$GITHUB_REF_NAME" dist/* compose.yaml compose.proxy.yaml --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}

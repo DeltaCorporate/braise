@@ -2,7 +2,6 @@
 services:
   braise:
     image: ghcr.io/deltacorporate/braise:${BRAISE_VERSION:-1}
-    build: .
     restart: unless-stopped
     environment:
       BRAISE_HOSTS: ${BRAISE_HOSTS:?names and addresses used to reach this server, separated by commas}

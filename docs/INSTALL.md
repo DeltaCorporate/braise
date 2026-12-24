@@ -4,14 +4,22 @@ Il faut Docker avec Compose, et un téléphone avec une application de codes (Ae
 
 ## 1. Le coffre
 
+Rien à cloner ni à construire : le serveur télécharge l'image d'une version publiée.
+
 ```sh
-git clone https://github.com/DeltaCorporate/braise.git && cd braise
-docker compose --env-file .env.example build
-cp .env.example .env
+mkdir braise && cd braise
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.0.0/compose.yaml
 ```
 
-Dans `.env` :
+Crée un fichier `.env` à côté :
 
+```sh
+BRAISE_VERSION=1.0.0
+BRAISE_BIND=192.168.1.20
+BRAISE_HOSTS=192.168.1.20,coffre.lan,braise
+```
+
+- `BRAISE_VERSION` : la [version](https://github.com/DeltaCorporate/braise/releases) installée. `1` suit toutes les 1.x, un numéro complet ne bouge pas.
 - `BRAISE_BIND` : l'adresse **privée** de la machine (réseau local ou VPN), par exemple `192.168.1.20`. Jamais `0.0.0.0` : Docker contourne la plupart des pare-feu.
 - `BRAISE_HOSTS` : les noms et adresses que tu taperas, par exemple `192.168.1.20,coffre.lan,braise`. Garde `braise` si des applications tournent sur la même machine.
 
@@ -19,7 +27,7 @@ Crée la clé maîtresse :
 
 ```sh
 mkdir -p -m 700 secrets
-docker run --rm ghcr.io/deltacorporate/braise:1 keygen > secrets/master.key
+docker run --rm ghcr.io/deltacorporate/braise:1.0.0 keygen > secrets/master.key
 ```
 
 Sous Linux, donne le fichier à l'utilisateur du conteneur (inutile avec Docker Desktop) :
@@ -98,7 +106,7 @@ Sinon, laisse la case « à chaud » décochée. Une application qui ne relit ri
 
 ### Essayer avec les exemples
 
-Crée deux applications, `node` et `python`, dans un projet qui contient `GREETING` (à chaud) et `COLOR`. Range les jetons dans `secrets/node.token` et `secrets/python.token`, puis :
+Depuis une copie du dépôt : crée deux applications, `node` et `python`, dans un projet qui contient `GREETING` (à chaud) et `COLOR`. Range les jetons dans `secrets/node.token` et `secrets/python.token`, puis :
 
 ```sh
 docker compose -f examples/compose.yaml up -d --build
@@ -127,7 +135,7 @@ Sous Linux, donne d'abord le fichier à l'utilisateur du conteneur : `sudo chown
 
 | Besoin | Commande |
 | --- | --- |
-| Mettre à jour | Sauvegarde, `git pull`, puis `docker compose up -d --build --wait` |
+| Mettre à jour | Sauvegarde, change `BRAISE_VERSION` dans `.env`, puis `docker compose pull && docker compose up -d --wait` |
 | Téléphone et codes de secours perdus | `docker compose stop`, `docker compose run --rm braise reset-account`, `docker compose up -d`, puis le nouveau code dans les journaux |
 | Changer la clé maîtresse | Coffre arrêté : `docker compose run --rm -v "$PWD/secrets/new.key:/new.key:ro" braise rekey /new.key`, puis remplace `master.key` |
 | Changer `BRAISE_HOSTS` | Modifie `.env`, relance, puis redonne le nouveau `ca.pem` aux applications et à tes appareils |
@@ -136,10 +144,11 @@ Sous Linux, donne d'abord le fichier à l'utilisateur du conteneur : `sudo chown
 
 Le proxy s'occupe du certificat : rien à installer sur tes appareils. Essayé avec nginx et les mêmes en-têtes.
 
-1. Dans `.env` :
+1. Télécharge aussi `compose.proxy.yaml`, au même endroit que `compose.yaml`. Dans `.env` :
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.proxy.yaml
+   BRAISE_VERSION=1.0.0
    BRAISE_HOSTS=coffre.exemple.fr
    BRAISE_BIND=127.0.0.1
    ```
