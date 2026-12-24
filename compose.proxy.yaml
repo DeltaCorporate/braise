@@ -1,0 +1,17 @@
+# Behind an existing HTTPS proxy (Nginx Proxy Manager, Caddy, Traefik). In .env:
+#   COMPOSE_FILE=compose.yaml:compose.proxy.yaml
+# No port is published: only the proxy, on this private network, reaches the vault.
+services:
+  braise:
+    environment:
+      BRAISE_PROXY: ${BRAISE_PROXY_SUBNET:-172.30.53.0/29}
+    ports: !reset []
+    networks: [proxy]
+
+networks:
+  proxy:
+    name: braise-proxy
+    internal: true # no way out, and no gateway that could pass for the proxy
+    ipam:
+      config:
+        - subnet: ${BRAISE_PROXY_SUBNET:-172.30.53.0/29}
