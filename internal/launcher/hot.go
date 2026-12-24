@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/DeltaCorporate/braise/internal/brand"
 )
@@ -98,16 +99,30 @@ func (h *hotFile) read() (answer, bool) {
 	return a, a.Release == strconv.Itoa(h.release)
 }
 
-// scrub removes values from a text written by the application.
+// scrub removes values from a text written by the application, with the rest of the word around
+// them: next to a short value, what is left would tell it ("•••0" for 10 in 100).
 func scrub(text string, sets ...[]item) string {
 	for _, vars := range sets {
 		for _, v := range vars {
 			if v.Value != "" && (len(v.Value) >= 4 || v.Hot) {
-				text = strings.ReplaceAll(text, v.Value, "•••")
+				text = mask(text, v.Value)
 			}
 		}
 	}
 	return text
+}
+
+func mask(text, value string) string {
+	inWord := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	var out strings.Builder
+	for {
+		before, after, found := strings.Cut(text, value)
+		if !found {
+			return out.String() + text
+		}
+		out.WriteString(strings.TrimRightFunc(before, inWord) + "•••")
+		text = strings.TrimLeftFunc(after, inWord)
+	}
 }
 
 var errHotOff = errors.New("Les changements à chaud sont désactivés pour cette application.")

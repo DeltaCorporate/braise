@@ -1,0 +1,257 @@
+// One small store: what the server said, and what is open on the page.
+import type { ComponentChildren, VNode } from "preact";
+import { useLayoutEffect, useReducer } from "preact/hooks";
+import { count } from "./format";
+import { follow, type Outcome } from "./table";
+import type { Environment, Project, Session } from "./types";
+
+export type Page = "accueil" | "projet" | "applications" | "journal" | "reglages";
+export const pageNames: Record<Page, string> = {
+  accueil: "Accueil",
+  projet: "Projet",
+  applications: "Applications",
+  journal: "Journal",
+  reglages: "Réglages",
+};
+
+export interface Popover {
+  anchor: HTMLElement;
+  content: ComponentChildren;
+}
+
+interface Store {
+  session: Session | null;
+  projects: Project[] | null;
+  env: Environment | null;
+  page: Page;
+  envId: number;
+  online: boolean;
+  dialog: { key: number; node: VNode } | null;
+  pop: Popover | null;
+  toast: { text?: string; receipt?: { title: string; detail: string } } | null;
+  flash: Set<string>;
+  recovery: string[] | null;
+}
+
+export const store: Store = {
+  session: null,
+  projects: null,
+  env: null,
+  page: "accueil",
+  envId: 0,
+  online: true,
+  dialog: null,
+  pop: null,
+  toast: null,
+  flash: new Set(),
+  recovery: null,
+};
+
+const listeners = new Set<() => void>();
+
+export function update(change: Partial<Store>): void {
+  Object.assign(store, change);
+  for (const l of listeners) l();
+}
+
+export function useStore(): Store {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  // Before the first paint: an answer of the server must not fall in between.
+  useLayoutEffect(() => {
+    const l = () => redraw(undefined);
+    listeners.add(l);
+    return () => {
+      listeners.delete(l);
+    };
+  }, []);
+  return store;
+}
+
+// ---- server ----
+
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch("/api" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: body === undefined ? {} : { "Content-Type": "application/json", "X-CSRF-Token": store.session?.csrf ?? "" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("network", "Le serveur ne répond pas. Réessaie dans un instant.");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const error = data?.error ?? { code: "internal", message: "Réponse illisible du serveur." };
+    if (error.code === "unauthorized" && store.session?.name) void expire();
+    throw new ApiError(error.code, error.message);
+  }
+  return data as T;
+}
+
+async function expire(): Promise<void> {
+  stopLive();
+  update({ session: null, projects: null, env: null, dialog: null, pop: null, toast: null });
+  await loadSession();
+}
+
+export async function loadSession(): Promise<void> {
+  const session = await api<Session>("/session");
+  update({ session });
+  if (session.name) {
+    await refresh();
+    startLive();
+  }
+}
+
+const awaited = new Map<number, Set<string>>();
+
+/** Announces the result of these names once the applications have answered. */
+export function expect(env: number, names: string[]): void {
+  const set = awaited.get(env) ?? new Set();
+  for (const n of names) set.add(n);
+  awaited.set(env, set);
+}
+
+let asked = 0;
+
+/** Reads the projects and the environment on screen again. */
+export async function refresh(): Promise<void> {
+  const mine = ++asked;
+  const projects = await api<Project[]>("/projects");
+  const known = projects.flatMap((p) => p.environments.map((e) => e.id));
+  const envId = known.includes(store.envId) ? store.envId : (known[0] ?? 0);
+  const env = envId ? await api<Environment>(`/envs/${envId}`) : null;
+  if (mine !== asked) return; // a newer answer is on its way
+  const before = store.env?.id === envId ? store.env : undefined;
+  update({ projects, env, envId });
+  if (env) conclude(env, before, true);
+}
+
+let patience: ReturnType<typeof setTimeout> | undefined;
+
+function conclude(env: Environment, before: Environment | undefined, patient: boolean): void {
+  const set = awaited.get(env.id) ?? new Set<string>();
+  awaited.set(env.id, set);
+  const outcome = follow(set, before, env, patient);
+  if (outcome) announce(outcome, env);
+  clearTimeout(patience);
+  if (set.size && patient) patience = setTimeout(() => store.env?.id === env.id && conclude(store.env, undefined, false), 3000);
+}
+
+function announce(o: Outcome, env: Environment): void {
+  const refused = o.refused[0];
+  if (refused) {
+    say(`${refused.name} refusée. ${sentence(refused.reason)} L’ancienne valeur a été rétablie.`);
+    return;
+  }
+  const done = [...o.applied.map((v) => v.name), ...o.removed];
+  if (o.delivered.length) {
+    const [first] = o.delivered;
+    say(
+      o.delivered.length === 1
+        ? `${first!.name} transmise. L’application n’a pas dit qu’elle l’a relue.`
+        : `${count(o.delivered.length, "variable")} transmises. L’application n’a pas dit qu’elle les a relues.`,
+    );
+  } else if (done.length) {
+    const apps = env.apps.filter((a) => !a.revoked).length;
+    receipt(
+      done.length === 1 ? `${done[0]} · ${o.removed.length ? "Supprimée" : "Appliquée"}` : `${done.length} variables · Appliquées`,
+      apps ? `${count(apps, "application")} sur ${apps} · Confirmation reçue` : "Aucune application branchée",
+    );
+  } else if (o.saved.length) {
+    say("Enregistré. Aucune application n’est branchée à cet environnement.");
+  }
+  if (o.applied.length) {
+    update({ flash: new Set(o.applied.map((v) => v.name)) });
+    setTimeout(() => update({ flash: new Set() }), 3000);
+  }
+}
+
+const sentence = (text = "") => (text && !/[.!?]$/.test(text) ? text + "." : text);
+
+// ---- live updates: the server says which environments to read again ----
+
+let socket: WebSocket | null = null;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let attempts = 0;
+
+function startLive(): void {
+  if (socket) return;
+  const ws = new WebSocket(`wss://${location.host}/api/live`);
+  socket = ws;
+  ws.onmessage = () => {
+    attempts = 0;
+    if (!store.online) update({ online: true });
+    refresh().catch(() => {});
+  };
+  ws.onclose = (event) => {
+    if (socket !== ws) return;
+    socket = null;
+    if (event.code === 4401) {
+      void expire().catch(() => {});
+      return;
+    }
+    update({ online: false });
+    retry = setTimeout(startLive, Math.min(1000 * 2 ** attempts++, 30_000));
+  };
+}
+
+export function stopLive(): void {
+  clearTimeout(retry);
+  const ws = socket;
+  socket = null;
+  ws?.close();
+}
+
+// ---- page ----
+
+let dialogs = 0;
+export const openDialog = (node: VNode) => update({ dialog: { key: ++dialogs, node }, pop: null });
+export const closeDialog = () => update({ dialog: null });
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(value: Store["toast"], ms: number): void {
+  clearTimeout(toastTimer);
+  update({ toast: value });
+  toastTimer = setTimeout(() => update({ toast: null }), ms);
+}
+export const say = (text: string) => toast({ text }, text.length > 40 ? 6000 : 2800);
+const receipt = (title: string, detail: string) => toast({ receipt: { title, detail } }, 4500);
+
+export async function copy(text: string, done: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    say(done);
+    return true;
+  } catch {
+    say("Copie indisponible dans ce navigateur");
+    return false;
+  }
+}
+
+/** #page or #page/environment */
+export function readHash(): void {
+  const [name = "", id = ""] = location.hash.slice(1).split("/");
+  const page = Object.hasOwn(pageNames, name) ? (name as Page) : "accueil";
+  const envId = Number(id) || store.envId;
+  const moved = envId !== store.envId;
+  update({ page, envId, dialog: null, pop: null, ...(moved ? { env: null } : {}) });
+  if (moved && store.session?.name) refresh().catch(() => {});
+}
+
+export function go(page: Page, env = store.envId): void {
+  const hash = page === "projet" || page === "applications" ? `#${page}/${env}` : `#${page}`;
+  if (location.hash === hash) readHash();
+  else location.hash = hash;
+}

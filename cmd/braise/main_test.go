@@ -404,6 +404,7 @@ func TestProcessOneBuriesOrphans(t *testing.T) {
 	}
 	d.start(cmd)
 	d.wait("applied", func() bool { return d.state("DEMO_MODE") == core.Applied })
+	d.wait("start", func() bool { return len(d.events("start")) == 1 })
 	if e := d.events("start")[0]; e.PPID != 1 {
 		t.Fatal("the launcher should be process 1", e.PPID)
 	}
