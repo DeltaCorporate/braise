@@ -222,8 +222,9 @@ func (s *Service) StateFor(app int64, etag string) (*proto.State, string, error)
 		if err != nil {
 			return nil, "", err
 		}
-		current := proto.Var{Name: r.name, Value: value, Version: r.active.Int64, Hot: r.hot}
-		if present {
+		current := proto.Var{Name: r.name, Value: value, Version: r.active.Int64, Hot: r.hot, Gone: !present}
+		known := r.active.Valid
+		if known {
 			state.Vars = append(state.Vars, current)
 		}
 		if r.pending.Valid {
@@ -231,9 +232,10 @@ func (s *Service) StateFor(app int64, etag string) (*proto.State, string, error)
 			if err != nil {
 				return nil, "", err
 			}
-			current = proto.Var{Name: r.name, Value: value, Version: r.pending.Int64}
+			current = proto.Var{Name: r.name, Value: value, Version: r.pending.Int64, Gone: !present}
+			known = true
 		}
-		if present {
+		if known {
 			plan = append(plan, current)
 		}
 	}
@@ -244,7 +246,13 @@ func (s *Service) StateFor(app int64, etag string) (*proto.State, string, error)
 	if now == etag {
 		return nil, now, nil
 	}
-	if err := s.audit(tx, env, name, "Lecture", plural(len(state.Vars), "variable"), ""); err != nil {
+	sent := 0
+	for _, v := range state.Vars {
+		if !v.Gone {
+			sent++
+		}
+	}
+	if err := s.audit(tx, env, name, "Lecture", plural(sent, "variable"), ""); err != nil {
 		return nil, "", err
 	}
 	return state, now, tx.Commit()
@@ -298,7 +306,7 @@ func (s *Service) Report(app int64, up proto.Up) error {
 			push = push || rolledBack
 			return err
 		}
-		return s.accept(tx, app, env, name, up.Kind, versions)
+		return s.accept(tx, app, env, name, up, versions)
 	})
 	if err != nil {
 		return err
@@ -310,7 +318,8 @@ func (s *Service) Report(app int64, up proto.Up) error {
 	return nil
 }
 
-func (s *Service) accept(tx *sql.Tx, app, env int64, name, kind string, versions []int64) error {
+func (s *Service) accept(tx *sql.Tx, app, env int64, name string, up proto.Up, versions []int64) error {
+	kind := up.Kind
 	switch kind {
 	case proto.Started, proto.Delivered, proto.Confirmed:
 	default:
@@ -369,7 +378,11 @@ func (s *Service) accept(tx *sql.Tx, app, env int64, name, kind string, versions
 				}
 			}
 		}
-		if _, err := tx.Exec("UPDATE apps SET started_at = ? WHERE id = ?", s.now(), app); err != nil {
+		at := s.now()
+		if up.At > 0 && up.At < at {
+			at = up.At
+		}
+		if _, err := tx.Exec("UPDATE apps SET started_at = ? WHERE id = ?", at, app); err != nil {
 			return err
 		}
 	}

@@ -172,6 +172,19 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	if r.Header.Get(proto.OnceHeader) != "" {
+		// A one-off task shares the token of its application: it must not take its place.
+		defer conn.CloseNow()
+		state, _, err := s.core.StateFor(app, r.Header.Get(proto.EtagHeader))
+		if err != nil {
+			slog.Error("launcher state", "app", app, "error", err)
+			return
+		}
+		if send(conn, proto.Down{Now: s.clock.Now().UnixMilli(), State: state}) == nil {
+			conn.Close(websocket.StatusNormalClosure, "")
+		}
+		return
+	}
 	conn.SetReadLimit(maxReport)
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(r.Context()))
 	defer cancel(nil)

@@ -99,7 +99,9 @@ func ids(vars []proto.Var) (out []int64) {
 func values(vars []proto.Var) map[string]string {
 	out := map[string]string{}
 	for _, v := range vars {
-		out[v.Name] = v.Value
+		if !v.Gone {
+			out[v.Name] = v.Value
+		}
 	}
 	return out
 }
@@ -346,8 +348,21 @@ func TestDelete(t *testing.T) {
 		t.Fatal("B must be marked")
 	}
 	s := f.state(app)
-	if values(s.Vars)["B"] != "1" || len(s.Plan.Vars) != 0 {
+	if values(s.Vars)["B"] != "1" || len(values(s.Plan.Vars)) != 0 {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func TestRefusedRemovalComesBack(t *testing.T) {
+	f := setup(t)
+	app := f.app("api")
+	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
+	f.boot(app)
+	f.ok(f.Apply("me", f.env, []Change{{Name: "A", Delete: true}}, When{Now: true}))
+	f.ok(f.Report(app, proto.Up{Kind: proto.Rejected, Versions: ids(f.state(app).Vars), Reason: "exit 1"}))
+	f.expect("A", Refused)
+	if values(f.state(app).Vars)["A"] != "1" {
+		t.Fatal("the value must come back")
 	}
 }
 
