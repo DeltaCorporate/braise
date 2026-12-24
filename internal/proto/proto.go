@@ -12,6 +12,7 @@ const (
 	LauncherPath  = "/api/launcher"
 	EtagHeader    = "Braise-Etag"    // state already held by the launcher
 	VersionHeader = "Braise-Version" // launcher release
+	OnceHeader    = "Braise-Once"    // one reading for a one-off task, then goodbye
 
 	CloseRevoked  = 4401 // the token was revoked: forget the local copy
 	CloseReplaced = 4409 // another launcher took over with the same token
@@ -27,6 +28,7 @@ type Var struct {
 	Value   string `json:"v"`
 	Version int64  `json:"id"`
 	Hot     bool   `json:"hot,omitempty"`
+	Gone    bool   `json:"gone,omitempty"` // removed: kept in the list so that it can be refused
 }
 
 // Plan is the next restart, with everything needed to do it without the server.
@@ -68,4 +70,5 @@ type Up struct {
 	Kind     string  `json:"kind"`
 	Versions []int64 `json:"versions"`
 	Reason   string  `json:"reason,omitempty"`
+	At       int64   `json:"at,omitempty"` // when the process started, Unix milliseconds
 }
