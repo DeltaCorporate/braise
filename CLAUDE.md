@@ -23,7 +23,7 @@ This repository is **public**. Never write a real secret, a personal address, or
 ## Rules
 
 - A value never reaches a log, an error, a URL, the audit trail or a commit. Errors name the variable only. `TestNoValueLeaks` guards this.
-- Never call `time.Now` or `time.Sleep` outside `internal/clock`: take a `clock.Clock`.
+- Never call `time.Now` or `time.Sleep` outside `internal/clock`: take a `clock.Clock`. Socket pings and timeouts are the only exception.
 - No polling between the parts: changes travel over the WebSocket.
 - No inline script or style, no `innerHTML`: the CSP forbids them.
 - The interface speaks French, informal « tu », short sentences. Code, comments and commits are in English (Conventional Commits, no `Co-Authored-By` line).

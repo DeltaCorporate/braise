@@ -5,8 +5,10 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	github.com/coder/websocket v1.8.17
 	golang.org/x/crypto v0.62.0
 	modernc.org/sqlite v1.64.0
+	rsc.io/qr v0.2.0
 )
 
 require (
