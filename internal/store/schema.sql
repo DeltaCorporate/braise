@@ -60,6 +60,7 @@ CREATE TABLE variables (
   hot             INTEGER NOT NULL DEFAULT 0,
   active_version  INTEGER REFERENCES versions(id),
   pending_version INTEGER REFERENCES versions(id),
+  refused_version INTEGER REFERENCES versions(id), -- last change refused, until the next one
   changed_at      INTEGER NOT NULL,
   UNIQUE (env_id, name)
 ) STRICT;
