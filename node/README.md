@@ -1,9 +1,9 @@
 # braise-hot
 
-Live environment variables for Node applications started by [`braise run`](../README.md). No dependency.
+Live environment variables for Node applications started by [`braise run`](../README.md). No dependency, and not published on npm: copy `index.js` (and `index.d.ts`) into your project, for instance as `braise-hot.js`.
 
 ```js
-import { get, on } from 'braise-hot'
+import { get, on } from './braise-hot.js'
 
 // Read it when you need it.
 app.get('/', () => (get('MAINTENANCE') === 'on' ? 'Back soon' : 'Hello'))
