@@ -29,6 +29,7 @@ Une valeur n'apparaît jamais dans un journal, une erreur du serveur, une adress
 - **Restaurer une sauvegarde** ranime les jetons révoqués depuis, et l'ancien mot de passe.
 - **Un déni de service par une machine autorisée** reste possible : elle peut occuper toutes les connexions. Les applications continuent avec leurs valeurs.
 - **Un proxy ou un NAT devant le coffre** peut donner la même adresse à tous. Un attaquant y bloquerait aussi ta connexion pendant une heure au plus. Une session déjà ouverte n'est pas touchée.
+- **Entre un proxy sur une autre machine et le coffre**, `BRAISE_PROXY_TLS=on` chiffre, mais nginx ne vérifie pas le certificat par défaut : une machine qui prend l'adresse du coffre peut se faire passer pour lui.
 - **Un autre service HTTPS sur le même nom d'hôte** reçoit le cookie de session, car les cookies ignorent le port. Donne au coffre un nom à lui.
 - **Les images de base et les dépendances** sont suivies par version, contrôlées par `govulncheck` et `pnpm audit` à chaque fusion, pas auditées à la main.
 

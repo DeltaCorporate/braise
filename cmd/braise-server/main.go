@@ -198,7 +198,7 @@ func serve(cfg *config.Server, key *vault.Vault) error {
 	web := server.Config{Hosts: cfg.Hosts, Networks: cfg.Networks, Proxy: cfg.Proxy, Files: webui.FS()}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
 	switch {
-	case len(cfg.Proxy) > 0:
+	case cfg.PlainHTTP():
 		tlsConfig = nil
 	case cfg.CertFile != "":
 		files := &certFiles{cert: cfg.CertFile, key: cfg.CertKey}
@@ -211,10 +211,12 @@ func serve(cfg *config.Server, key *vault.Vault) error {
 		if err != nil {
 			return fmt.Errorf("local authority: %w", err)
 		}
-		if created {
+		if created && !cfg.ProxyTLS {
 			slog.Warn("new local authority: give /ca.pem to the launchers and to your browser", "hosts", cfg.Hosts)
 		}
-		web.CA = authority.PEM()
+		if !cfg.ProxyTLS { // browsers and launchers see the certificate of the proxy
+			web.CA = authority.PEM()
+		}
 		tlsConfig.GetCertificate = authority.GetCertificate
 	}
 
@@ -229,13 +231,12 @@ func serve(cfg *config.Server, key *vault.Vault) error {
 	perAddress := maxPerAddress
 	if len(cfg.Proxy) > 0 {
 		perAddress = 0
+		// Nobody may skip the proxy, nor take a place.
+		listener = &proxyOnly{Listener: listener, allowed: cfg.Proxy}
 	}
 	listener = server.LimitListener(listener, maxConnections, perAddress)
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
-	} else {
-		// Nobody may skip the proxy and speak plain HTTP.
-		listener = &proxyOnly{Listener: listener, allowed: cfg.Proxy}
 	}
 	httpServer := &http.Server{
 		Handler:           handler,

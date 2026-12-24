@@ -73,7 +73,7 @@ func health() error {
 		return err
 	}
 	scheme := "https"
-	if len(cfg.Proxy) > 0 {
+	if cfg.PlainHTTP() {
 		scheme = "http"
 	}
 	client := &http.Client{Transport: &http.Transport{

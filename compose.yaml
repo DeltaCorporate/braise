@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     environment:
       BRAISE_HOSTS: ${BRAISE_HOSTS:?names and addresses used to reach this server, separated by commas}
+      # An HTTPS proxy on another machine: its address, and "on" to encrypt up to the vault.
+      BRAISE_PROXY: ${BRAISE_PROXY:-}
+      BRAISE_PROXY_TLS: ${BRAISE_PROXY_TLS:-off}
     ports:
       # One address, never 0.0.0.0: a port published by Docker goes around most firewalls.
       - "${BRAISE_BIND:?private address of this machine}:${BRAISE_PORT:-8443}:8443"
