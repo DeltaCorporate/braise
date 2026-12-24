@@ -1,4 +1,4 @@
-.PHONY: check fmt vet test race web build e2e tools web-check node-check
+.PHONY: image e2e-image check fmt vet test race web build e2e tools web-check node-check
 
 GO ?= go
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -39,3 +39,11 @@ e2e: web
 	mkdir -p bin/e2e
 	CGO_ENABLED=0 $(GO) build -tags testclock -o bin/e2e/ ./cmd/...
 	cd e2e && pnpm install --frozen-lockfile && pnpm exec tsc && pnpm exec playwright test
+
+image:
+	docker build -t ghcr.io/deltacorporate/braise:1 --build-arg VERSION=$(VERSION) .
+
+e2e-image: image
+	docker build -q -t braise-example-node -f examples/node/Dockerfile .
+	docker build -q -t braise-example-python -f examples/python/Dockerfile .
+	cd e2e && pnpm install --frozen-lockfile && IMAGE=1 pnpm exec playwright test image
