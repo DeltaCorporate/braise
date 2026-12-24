@@ -35,6 +35,7 @@ func Run(args []string, once bool) (int, error) {
 		slog.Warn("no BRAISE_CACHE_DIR: the application cannot start while the server is down")
 	}
 	clk := clock.System()
+	cfg.TLS.Time = clk.Now
 	s := &supervisor{cfg: cfg, clock: clk, cache: store, start: command(args)}
 	if cfg.Health != "" {
 		s.probe = httpProber(cfg.Health)

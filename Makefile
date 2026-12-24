@@ -38,4 +38,4 @@ build: web
 e2e: web
 	mkdir -p bin/e2e
 	CGO_ENABLED=0 $(GO) build -tags testclock -o bin/e2e/ ./cmd/...
-	cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright test
+	cd e2e && pnpm install --frozen-lockfile && pnpm exec tsc && pnpm exec playwright test
