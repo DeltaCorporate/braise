@@ -99,3 +99,7 @@ Les essais sont comptés avant la vérification, par adresse (par réseau /64 en
 ## 22. La raison d'un refus vient de l'application
 
 Elle est utile (« au moins 100 attendu »), donc gardée. Le lanceur y masque les valeurs connues, leurs formes échappées et les identifiants contenus dans une adresse. Ce masquage ne peut pas être parfait : une application ne doit pas écrire une valeur dans ses erreurs.
+
+## 23. HTTPS jusqu'au coffre quand le proxy est ailleurs
+
+Sur la même machine, HTTP dans un réseau Docker privé suffit. Entre deux machines, mots de passe et valeurs traverseraient le réseau en clair : `BRAISE_PROXY_TLS=on` garde le certificat du coffre sur ce trajet. Les adresses des clients restent lues chez ce proxy seulement.

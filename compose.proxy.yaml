@@ -1,10 +1,11 @@
-# Behind an existing HTTPS proxy (Nginx Proxy Manager, Caddy, Traefik). In .env:
+# Behind an HTTPS proxy in Docker on the same machine (Nginx Proxy Manager, Caddy, Traefik). In .env:
 #   COMPOSE_FILE=compose.yaml:compose.proxy.yaml
 # No port is published: only the proxy, on this private network, reaches the vault.
 services:
   braise:
     environment:
       BRAISE_PROXY: ${BRAISE_PROXY_SUBNET:-172.30.53.0/29}
+      BRAISE_PROXY_TLS: "off"
     ports: !reset []
     networks: [proxy]
 

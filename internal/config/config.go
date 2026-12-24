@@ -23,7 +23,8 @@ type Server struct {
 	CertFile  string
 	CertKey   string
 	Networks  []netip.Prefix
-	Proxy     []netip.Prefix // set: plain HTTP behind this proxy
+	Proxy     []netip.Prefix // set: only this proxy may connect
+	ProxyTLS  bool           // HTTPS up to the proxy too, for one on another machine
 	BackupDir string
 }
 
@@ -53,6 +54,9 @@ func prefixes(name, fallback string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// PlainHTTP tells if the server leaves HTTPS to a proxy on the same machine.
+func (c *Server) PlainHTTP() bool { return len(c.Proxy) > 0 && !c.ProxyTLS }
+
 // Load reads the configuration.
 func Load() (*Server, error) {
 	c := &Server{
@@ -81,6 +85,14 @@ func Load() (*Server, error) {
 	}
 	if c.Proxy, err = prefixes("PROXY", ""); err != nil {
 		errs = append(errs, err)
+	}
+	switch v := get("PROXY_TLS", "off"); {
+	case v != "on" && v != "off":
+		errs = append(errs, errors.New(brand.EnvPrefix+"PROXY_TLS is on or off"))
+	case v == "on" && len(c.Proxy) == 0:
+		errs = append(errs, errors.New(brand.EnvPrefix+"PROXY_TLS needs "+brand.EnvPrefix+"PROXY, the address of the proxy"))
+	default:
+		c.ProxyTLS = v == "on"
 	}
 	return c, errors.Join(errs...)
 }
