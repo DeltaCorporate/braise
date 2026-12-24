@@ -30,22 +30,32 @@ func tokenHash(token string) []byte {
 	return sum[:]
 }
 
+func checkApp(q store.Querier, env int64, name string) error {
+	if !appName.MatchString(name) {
+		return fault.New(fault.Invalid, "Utilise des minuscules, des chiffres et des tirets, 2 à 40 caractères.")
+	}
+	if ok, err := exists(q, "SELECT 1 FROM environments WHERE id = ?", env); err != nil {
+		return err
+	} else if !ok {
+		return errNoEnv
+	}
+	if dup, err := exists(q, "SELECT 1 FROM apps WHERE env_id = ? AND name = ?", env, name); err != nil {
+		return err
+	} else if dup {
+		return fault.New(fault.Conflict, "Ce nom est déjà utilisé.")
+	}
+	return nil
+}
+
+// CheckApp tells whether AddApp would accept this name, before a one-time code is spent on it.
+func (s *Service) CheckApp(env int64, name string) error { return checkApp(s.db, env, name) }
+
 // AddApp registers an application. The token is returned once and never stored.
 func (s *Service) AddApp(actor string, env int64, name string) (id int64, token string, err error) {
-	if !appName.MatchString(name) {
-		return 0, "", fault.New(fault.Invalid, "Utilise des minuscules, des chiffres et des tirets, 2 à 40 caractères.")
-	}
 	token, hash := newToken()
 	err = s.db.Tx(func(tx *sql.Tx) error {
-		if ok, err := exists(tx, "SELECT 1 FROM environments WHERE id = ?", env); err != nil {
+		if err := checkApp(tx, env, name); err != nil {
 			return err
-		} else if !ok {
-			return errNoEnv
-		}
-		if dup, err := exists(tx, "SELECT 1 FROM apps WHERE env_id = ? AND name = ?", env, name); err != nil {
-			return err
-		} else if dup {
-			return fault.New(fault.Conflict, "Ce nom est déjà utilisé.")
 		}
 		res, err := tx.Exec("INSERT INTO apps (env_id, name, token_hash, token_at, created_at) VALUES (?, ?, ?, ?, ?)", env, name, hash, s.now(), s.now())
 		if err != nil {
