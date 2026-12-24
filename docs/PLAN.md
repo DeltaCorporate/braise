@@ -49,6 +49,12 @@ Un petit binaire sans dépendance, placé devant la commande de l'application : 
 - Jamais une valeur dans un journal, une erreur, une adresse ou l'historique du navigateur. Un test le vérifie.
 - Écrire un modèle de menaces (`docs/SECURITY.md`) : ce qui est protégé et ce qui ne l'est pas. Il reste un secret par machine, le jeton du lanceur, et qui est root sur cette machine lit les valeurs.
 
+## Design
+
+Le propriétaire a fourni le design le 24 décembre 2026 : `docs/design/` (commencer par `LIRE-MOI.txt`, puis ouvrir `index.html`). Il fait foi pour l'apparence et les parcours : logo « Le cœur » (piste B), thèmes sombre et clair, composants, écrans.
+
+C'est une maquette : ses données, sa connexion et ses redémarrages sont simulés. On reprend ses variables CSS, ses textes et ses écrans, pas son JavaScript, qui écrit par `innerHTML` et ne tiendrait pas sous une CSP stricte.
+
 ## Hors du périmètre
 
 Ports publiés, limites de mémoire, images : Docker doit recréer le conteneur. Changer un mot de passe dans PostgreSQL ou rechiffrer les données d'une application : travail de l’application.

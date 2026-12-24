@@ -1,0 +1,38 @@
+BRAISE   /   Identité Le cœur
+Édition 1.0   •   Maquette interactive en français
+
+DÉMARRER
+Extraire tout le dossier avant d’ouvrir les fichiers dans un navigateur récent.
+Aucune installation ni connexion réseau requise.
+
+Charte-graphique.html   Logo, déclinaisons, couleurs, composition et rédaction.
+Design-system.html      Composants interactifs, états, règles et contrastes.
+index.html              Projet Atlas, environnement de production.
+
+INTÉGRER
+Charger css/braise-tokens.css pour les seules variables, ou css/braise.css pour
+la feuille complète qui les importe déjà. Régler data-theme sur dark ou light
+sur la balise html. Les deux polices variables sont fournies au format WOFF2.
+La feuille complète définit les styles globaux de la maquette. Pour une intégration
+dans une application existante, commencer par les variables seules.
+
+Les pictogrammes Lucide sont intégrés dans le sprite SVG des fichiers HTML.
+Le fichier js/braise.js contient les vues et les interactions, sans framework.
+Les SVG de logos sont autonomes. Le nom indique la couleur du fond de destination.
+La photo de graphite est cadrée par CSS sur la piste centrale de la planche.
+Licences de polices et des pictogrammes dans le dossier licences.
+
+PARCOURS
+Connexion depuis le menu du compte, mot de passe fictif braise, code 123456.
+Cliquer sur LOG_LEVEL, saisir debug, puis enregistrer. Essayer aussi une valeur
+de 10 pour API_TIMEOUT_MS afin d’observer le refus. Utiliser l’œil pour lire une
+valeur. Importer .env propose cinq lignes d’exemple et un aperçu avant confirmation.
+Le menu du compte donne aussi accès au premier lancement.
+
+LIMITES
+Démo en mémoire, réinitialisée au rechargement. Utiliser des exemples fictifs.
+Connexion, jetons, lectures, sauvegardes, transmissions et redémarrages sont
+simulés. Les horaires servent à illustrer la planification. Le prototype ne
+contient ni coffre sécurisé, ni agent installé, ni service de planification.
+L’import illustre les lignes simples NOM=VALEUR et les guillemets sur une ligne.
+Les fonctions de copie dépendent des permissions du navigateur.
