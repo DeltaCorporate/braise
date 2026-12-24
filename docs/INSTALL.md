@@ -49,6 +49,8 @@ Installe `braise_ca.pem` sur tes appareils, comme autorité de confiance. Il ne 
 
 Ouvre `https://192.168.1.20:8443`, tape le code, choisis un mot de passe, scanne le QR code et note les codes de secours. Crée ensuite un projet et importe ton `.env`.
 
+Tu as déjà un proxy HTTPS ? Voir [Derrière Nginx Proxy Manager](#derrière-nginx-proxy-manager).
+
 ## 3. Une application
 
 Dans **Applications**, clique sur **Brancher une application**. Le jeton n'est montré qu'une fois : range-le dans un fichier, un jeton par conteneur.
@@ -129,6 +131,38 @@ Sous Linux, donne d'abord le fichier à l'utilisateur du conteneur : `sudo chown
 | Téléphone et codes de secours perdus | `docker compose stop`, `docker compose run --rm braise reset-account`, `docker compose up -d`, puis le nouveau code dans les journaux |
 | Changer la clé maîtresse | Coffre arrêté : `docker compose run --rm -v "$PWD/secrets/new.key:/new.key:ro" braise rekey /new.key`, puis remplace `master.key` |
 | Changer `BRAISE_HOSTS` | Modifie `.env`, relance, puis redonne le nouveau `ca.pem` aux applications et à tes appareils |
+
+## Derrière Nginx Proxy Manager
+
+Le proxy s'occupe du certificat : rien à installer sur tes appareils. Essayé avec nginx et les mêmes en-têtes.
+
+1. Dans `.env` :
+
+   ```sh
+   COMPOSE_FILE=compose.yaml:compose.proxy.yaml
+   BRAISE_HOSTS=coffre.exemple.fr
+   BRAISE_BIND=127.0.0.1
+   ```
+
+   Aucun port n'est publié : `BRAISE_BIND` reste demandé, mais ne sert pas.
+
+2. `docker compose up -d --wait`, puis relie le conteneur du proxy au réseau du coffre :
+
+   ```sh
+   docker network connect braise-proxy NOM_DU_CONTENEUR_NPM
+   ```
+
+   Pour que ça tienne quand le conteneur est recréé, ajoute `braise-proxy` (`external: true`) aux réseaux de son `compose.yaml`. N'y mets rien d'autre : tout ce qui est sur ce réseau est cru sur parole.
+
+3. Dans Nginx Proxy Manager, un « Proxy Host » : ton nom, schéma `http`, hôte `braise`, port `8443`, **Websockets Support** activé, **Cache Assets** désactivé. Onglet SSL : un certificat Let's Encrypt par **DNS Challenge**, et **Force SSL**.
+
+4. Une « Access List » sans utilisateur, seulement `allow 192.168.1.0/24` (ton réseau). Si des applications passent par le proxy depuis la même machine, autorise aussi leur réseau Docker. Un mot de passe dans cette liste bloquerait les lanceurs.
+
+5. Dans ton DNS local, fais pointer le nom vers l'adresse privée du proxy.
+
+**Vérifie depuis la 4G**, Wi-Fi coupé : la page doit être refusée. Vérifie aussi, dans Réglages puis Sécurité, que « Session actuelle » montre l'adresse de ton appareil. Si elle montre une adresse Docker (`172.…`), le proxy ne voit pas les vraies adresses : son filtre et celui du coffre laissent alors tout passer. Dans ce cas, ne laisse pas Internet atteindre ce proxy.
+
+Côté application, `BRAISE_URL` devient `https://coffre.exemple.fr`, et `BRAISE_CA_FILE` ne sert plus.
 
 ## Tous les réglages
 
