@@ -403,7 +403,7 @@ func (s *supervisor) checkAnswer() {
 	refused := map[string][]int64{}
 	for i := range s.current {
 		v := &s.current[i]
-		if !v.Hot {
+		if !v.Hot || slices.Contains(a.Unused, v.Name) {
 			continue
 		}
 		reason, no := a.Refused[v.Name]

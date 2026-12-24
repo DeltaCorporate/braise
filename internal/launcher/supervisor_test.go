@@ -516,6 +516,19 @@ func TestUnknownTokenKeepsTheCopy(t *testing.T) {
 	}
 }
 
+func TestUnusedLiveValueStaysUnconfirmed(t *testing.T) {
+	b := newBench(t, "", start)
+	b.state(nil, v("USED", "a", 1, true), v("COPIED", "a", 2, true))
+	b.process(1)
+	b.state(nil, v("USED", "b", 3, true), v("COPIED", "b", 4, true))
+	b.reported(proto.Delivered, 3, 4)
+	os.WriteFile(b.s.hot.ack, []byte(`{"release":"2","unused":["COPIED"]}`), 0o600)
+	b.until("ack", func() bool {
+		b.clock.Advance(50 * time.Millisecond)
+		return slices.ContainsFunc(b.ups, func(u proto.Up) bool { return u.Kind == proto.Confirmed && slices.Equal(u.Versions, []int64{3}) })
+	})
+}
+
 func TestLiveChangesOff(t *testing.T) {
 	b := newBench(t, "", start, func(b *bench) { b.s.hot = nil })
 	b.state(nil, v("L", "info", 1, true))

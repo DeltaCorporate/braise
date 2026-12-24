@@ -48,13 +48,15 @@ func (h *hotFile) remove() { os.RemoveAll(h.dir) }
 // write replaces the file in one step: a reader sees the old content or the new one.
 func (h *hotFile) write(vars []item) error {
 	h.release++
-	values := map[string]string{}
+	values, removed := map[string]string{}, []string{}
 	for _, v := range vars {
-		if v.Hot && !v.Gone {
+		if v.Hot && v.Gone {
+			removed = append(removed, v.Name)
+		} else if v.Hot {
 			values[v.Name] = v.Value
 		}
 	}
-	data, err := json.Marshal(map[string]any{"release": strconv.Itoa(h.release), "values": values})
+	data, err := json.Marshal(map[string]any{"release": strconv.Itoa(h.release), "values": values, "removed": removed})
 	if err != nil {
 		return err
 	}
@@ -69,6 +71,7 @@ func (h *hotFile) write(vars []item) error {
 type answer struct {
 	Release string            `json:"release"`
 	Refused map[string]string `json:"refused"` // name to reason
+	Unused  []string          `json:"unused"`  // names it does not read again: they stay unconfirmed
 }
 
 // read returns the answer to the current file, if there is one. The simplest answer is the
