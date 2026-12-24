@@ -1,0 +1,43 @@
+# Two demonstration applications, on the same machine as the vault. See docs/INSTALL.md.
+x-app: &app
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [vault]
+
+services:
+  node:
+    <<: *app
+    image: braise-example-node
+    build: { context: .., dockerfile: examples/node/Dockerfile }
+    environment: &env
+      BRAISE_URL: https://braise:8443
+      BRAISE_TOKEN_FILE: /run/secrets/token
+      BRAISE_CA_FILE: /run/secrets/ca
+      BRAISE_CACHE_DIR: /var/cache/braise
+    secrets: [{ source: node, target: token }, ca]
+    volumes: ["node-cache:/var/cache/braise"]
+    ports: ["127.0.0.1:${NODE_PORT:-8801}:3000"]
+  python:
+    <<: *app
+    image: braise-example-python
+    build: { context: .., dockerfile: examples/python/Dockerfile }
+    environment: *env
+    secrets: [{ source: python, target: token }, ca]
+    volumes: ["python-cache:/var/cache/braise"]
+    ports: ["127.0.0.1:${PYTHON_PORT:-8802}:3000"]
+
+networks:
+  vault:
+    name: ${VAULT_NETWORK:-braise_default}
+    external: true
+
+volumes:
+  node-cache:
+  python-cache:
+
+secrets:
+  node: { file: "${SECRETS:-../secrets}/node.token" }
+  python: { file: "${SECRETS:-../secrets}/python.token" }
+  ca: { file: "${SECRETS:-../secrets}/braise_ca.pem" }

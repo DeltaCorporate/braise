@@ -52,6 +52,16 @@ func TestAutomaticBackups(t *testing.T) {
 	if files, _ := s.List(); len(files) != keep {
 		t.Fatalf("%d backups kept", len(files))
 	}
+	// Backups by hand never push an automatic one out.
+	for range keep * 2 {
+		c.Advance(time.Second)
+		if _, err := s.Now(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files, _ := s.List(); len(files) != keep+keepNow {
+		t.Fatalf("%d backups kept", len(files))
+	}
 }
 
 func TestNextFollowsSummerTime(t *testing.T) {

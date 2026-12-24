@@ -24,6 +24,7 @@ CREATE TABLE sessions (
   verified   INTEGER NOT NULL, -- 0 after the password, 1 after the second factor
   created_at INTEGER NOT NULL,
   seen_at    INTEGER NOT NULL,
+  confirmed_at INTEGER NOT NULL, -- last second factor given
   expires_at INTEGER NOT NULL,
   ip         TEXT NOT NULL,
   agent      TEXT NOT NULL

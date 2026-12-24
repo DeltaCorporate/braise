@@ -2,12 +2,16 @@ package launcher
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -102,14 +106,53 @@ func (h *hotFile) read() (answer, bool) {
 // scrub removes values from a text written by the application, with the rest of the word around
 // them: next to a short value, what is left would tell it ("•••0" for 10 in 100).
 func scrub(text string, sets ...[]item) string {
+	secrets := map[string]bool{}
 	for _, vars := range sets {
 		for _, v := range vars {
 			if v.Value != "" && (len(v.Value) >= 4 || v.Hot) {
-				text = mask(text, v.Value)
+				secrets[v.Value] = true
+				for _, form := range forms(v.Value) {
+					if len(form) >= 4 {
+						secrets[form] = true
+					}
+				}
 			}
 		}
 	}
+	// The longest first: hiding a host must not break the address that contains it.
+	all := slices.SortedFunc(maps.Keys(secrets), func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+	})
+	for _, secret := range all {
+		text = mask(text, secret)
+	}
 	return text
+}
+
+// forms lists the ways a value usually shows up in an error message: escaped, line by line, or
+// the login and password of an address.
+func forms(value string) []string {
+	quoted, _ := json.Marshal(value)
+	out := []string{
+		string(quoted[1 : len(quoted)-1]), strings.Trim(strconv.Quote(value), `"`),
+		url.QueryEscape(value), url.PathEscape(value),
+	}
+	if strings.Contains(value, "\n") {
+		for line := range strings.Lines(value) {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	if _, rest, ok := strings.Cut(value, "://"); ok {
+		authority, _, _ := strings.Cut(rest, "/")
+		if at := strings.LastIndex(authority, "@"); at > 0 {
+			login, password, _ := strings.Cut(authority[:at], ":")
+			out = append(out, authority, authority[:at], login, password)
+			if clear, err := url.PathUnescape(password); err == nil {
+				out = append(out, clear)
+			}
+		}
+	}
+	return out
 }
 
 func mask(text, value string) string {

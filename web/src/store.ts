@@ -28,6 +28,8 @@ interface Store {
   online: boolean;
   dialog: { key: number; node: VNode } | null;
   pop: Popover | null;
+  /** The server wants a fresh code before it goes on: true once given, false when given up. */
+  confirm: ((given: boolean) => void) | null;
   toast: { text?: string; receipt?: { title: string; detail: string } } | null;
   flash: Set<string>;
   recovery: string[] | null;
@@ -42,6 +44,7 @@ export const store: Store = {
   online: true,
   dialog: null,
   pop: null,
+  confirm: null,
   toast: null,
   flash: new Set(),
   recovery: null,
@@ -78,6 +81,14 @@ export class ApiError extends Error {
   }
 }
 
+let asking: Promise<boolean> | null = null;
+
+/** Asks for a code once, even when several requests need it. */
+function confirmed(): Promise<boolean> {
+  asking ??= new Promise<boolean>((done) => update({ confirm: done })).finally(() => (asking = null));
+  return asking;
+}
+
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -93,6 +104,10 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const error = data?.error ?? { code: "internal", message: "Réponse illisible du serveur." };
+    if (error.code === "confirm") {
+      if (await confirmed()) return api<T>(path, body);
+      throw new ApiError("cancelled", "Rien n’a changé : le code n’a pas été saisi.");
+    }
     if (error.code === "unauthorized" && store.session?.name) void expire();
     throw new ApiError(error.code, error.message);
   }
@@ -101,7 +116,8 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
 
 async function expire(): Promise<void> {
   stopLive();
-  update({ session: null, projects: null, env: null, dialog: null, pop: null, toast: null });
+  store.confirm?.(false);
+  update({ session: null, projects: null, env: null, dialog: null, pop: null, confirm: null, toast: null });
   await loadSession();
 }
 

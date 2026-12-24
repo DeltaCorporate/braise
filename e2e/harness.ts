@@ -13,7 +13,7 @@ const bin = join(root, "bin/e2e");
 export const password = "a fake test password";
 export const start = new Date("2026-12-24T14:32:00+01:00").getTime();
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   return new Promise((done) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
       const { port } = s.address() as { port: number };
@@ -28,7 +28,7 @@ function base32(text: string): Buffer {
   return Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
 }
 
-function totp(secret: string, at: number): string {
+export function totp(secret: string, at: number): string {
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
   const mac = createHmac("sha1", base32(secret)).update(counter).digest();
@@ -171,17 +171,8 @@ export class Vault {
   // ---- steps in the page ----
 
   async createAccount(): Promise<void> {
-    const { page } = this;
-    await page.goto(this.url);
-    await page.getByLabel("Code de premier lancement").fill(this.setupCode());
-    await page.getByRole("button", { name: "Continuer" }).click();
-    this.secret = await page.getByLabel("Ou saisis cette clé").inputValue();
-    await page.getByLabel("Ton nom").fill("Lucas Morel");
-    await page.getByLabel("Mot de passe", { exact: true }).fill(password);
-    await page.getByLabel("Encore une fois").fill(password);
-    await page.getByLabel("Code affiché par ton téléphone").fill(await this.code());
-    await page.getByRole("button", { name: "Créer le compte" }).click();
-    await page.getByRole("button", { name: "Je les ai notés" }).click();
+    await this.page.goto(this.url);
+    await createAccount(this.page, this.setupCode(), (secret) => ((this.secret = secret), this.code()));
   }
 
   async login(): Promise<void> {
@@ -191,40 +182,24 @@ export class Vault {
     await this.page.getByRole("button", { name: "Se connecter" }).click();
   }
 
-  async createProject(name: string): Promise<void> {
-    await this.page.getByRole("button", { name: /Créer un projet|Nouveau projet/ }).click();
-    await this.page.getByLabel("Nom du projet").fill(name);
-    await this.page.getByRole("button", { name: "Créer le projet" }).click();
-    await expect(this.page.getByRole("heading", { name: "Variables" })).toBeVisible();
-  }
+  createProject = (name: string) => createProject(this.page, name);
 
-  /** Creates an application in the environment on screen and returns its token. */
-  async createApp(name: string): Promise<string> {
-    const { page } = this;
-    await page.getByRole("button", { name: "Connexions des applications" }).click();
-    await page.getByRole("button", { name: "Brancher une application" }).click();
-    await page.getByLabel("Nom du service").fill(name);
-    await page.getByLabel("Code à six chiffres").fill(await this.code());
-    await page.getByRole("button", { name: "Créer le jeton" }).click();
-    const token = await page.getByLabel("Jeton", { exact: true }).inputValue();
-    await page.getByRole("button", { name: "J’ai terminé" }).click();
-    return token;
-  }
+  createApp = (name: string) => createApp(this.page, name, () => this.code());
 
-  async importLines(text: string, live: string[]): Promise<void> {
-    const { page } = this;
-    await page.getByRole("button", { name: "Importer un fichier .env" }).click();
-    await page.getByLabel("Ou colle les lignes").fill(text);
-    await page.getByRole("button", { name: "Prévisualiser" }).click();
-    for (const name of live) await page.locator(".importRow", { hasText: name }).getByRole("checkbox").check();
-    await page.getByRole("button", { name: "Confirmer" }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
-  }
+  importLines = (text: string, live: string[]) => importLines(this.page, text, live);
 
   async edit(name: string, value: string, button: string): Promise<void> {
     await this.page.getByRole("button", { name, exact: true }).click();
     await this.page.getByLabel("Nouvelle valeur").fill(value);
     await this.page.getByRole("button", { name: button }).click();
+  }
+
+  /** Fifteen minutes after the last code, the page asks again before a change. */
+  async confirm(): Promise<void> {
+    const dialog = this.page.getByRole("dialog", { name: "Confirme que c’est toi" });
+    await dialog.getByLabel("Code à six chiffres").fill(await this.code());
+    await dialog.getByRole("button", { name: "Continuer" }).click();
+    await expect(dialog).toBeHidden();
   }
 
   /** The text of the exported .env. */
@@ -243,6 +218,46 @@ export class Vault {
   state(name: string) {
     return this.page.getByRole("button", { name: new RegExp(`^${name} · .* · Détails$`) });
   }
+}
+
+export async function createAccount(page: Page, setupCode: string, code: (secret: string) => Promise<string>): Promise<void> {
+  await page.getByLabel("Code de premier lancement").fill(setupCode);
+  await page.getByRole("button", { name: "Continuer" }).click();
+  const secret = await page.getByLabel("Ou saisis cette clé").inputValue();
+  await page.getByLabel("Ton nom").fill("Lucas Morel");
+  await page.getByLabel("Mot de passe", { exact: true }).fill(password);
+  await page.getByLabel("Encore une fois").fill(password);
+  await page.getByLabel("Code affiché par ton téléphone").fill(await code(secret));
+  await page.getByRole("button", { name: "Créer le compte" }).click();
+  await page.getByRole("button", { name: "Je les ai notés" }).click();
+}
+
+export async function createProject(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: /Créer un projet|Nouveau projet/ }).click();
+  await page.getByLabel("Nom du projet").fill(name);
+  await page.getByRole("button", { name: "Créer le projet" }).click();
+  await expect(page.getByRole("heading", { name: "Variables" })).toBeVisible();
+}
+
+/** Creates an application in the environment on screen and returns its token. */
+export async function createApp(page: Page, name: string, code: () => Promise<string>): Promise<string> {
+  await page.getByRole("button", { name: "Connexions des applications" }).click();
+  await page.getByRole("button", { name: "Brancher une application" }).click();
+  await page.getByLabel("Nom du service").fill(name);
+  await page.getByLabel("Code à six chiffres").fill(await code());
+  await page.getByRole("button", { name: "Créer le jeton" }).click();
+  const token = await page.getByLabel("Jeton", { exact: true }).inputValue();
+  await page.getByRole("button", { name: "J’ai terminé" }).click();
+  return token;
+}
+
+export async function importLines(page: Page, text: string, live: string[]): Promise<void> {
+  await page.getByRole("button", { name: "Importer un fichier .env" }).click();
+  await page.getByLabel("Ou colle les lignes").fill(text);
+  await page.getByRole("button", { name: "Prévisualiser" }).click();
+  for (const name of live) await page.locator(".importRow", { hasText: name }).getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Confirmer" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
 }
 
 async function end(child?: ChildProcess): Promise<number | null> {

@@ -2,6 +2,10 @@ package auth
 
 import (
 	"bytes"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,9 @@ import (
 )
 
 const password = "a fake test password"
+
+// tooLong is refused without the slow password check.
+var tooLong = strings.Repeat("x", 2000)
 
 var me = Client{IP: "192.0.2.1", Agent: "test"}
 
@@ -54,6 +61,15 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// session returns the first session, open for as long as the test runs.
+func (f *fixture) session() Session {
+	sess, err := f.lookup(f.token)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return sess
 }
 
 func want(t *testing.T, err error, code string) {
@@ -131,18 +147,18 @@ func TestLoginNeedsBothFactors(t *testing.T) {
 func TestCodeWorksOnce(t *testing.T) {
 	f := setup(t)
 	code := f.next()
-	if err := f.Confirm(code, me); err != nil {
+	if err := f.Confirm(f.session(), code); err != nil {
 		t.Fatal(err)
 	}
-	want(t, f.Confirm(code, me), fault.WrongCode)
-	if err := f.Confirm(f.next(), me); err != nil {
+	want(t, f.Confirm(f.session(), code), fault.WrongCode)
+	if err := f.Confirm(f.session(), f.next()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRecoveryCodeWorksOnceAndOnlyForLogin(t *testing.T) {
 	f := setup(t)
-	want(t, f.Confirm(f.codes[0], me), fault.WrongCode)
+	want(t, f.Confirm(f.session(), f.codes[0]), fault.WrongCode)
 	half, _ := f.Login(password, me)
 	if _, used, err := f.Verify(half, f.codes[0], me); err != nil || !used {
 		t.Fatal(used, err)
@@ -224,8 +240,8 @@ func TestChangePasswordClosesOtherSessions(t *testing.T) {
 	other, _, _ := f.Verify(half, f.next(), me)
 	sess, _ := f.Session(f.token)
 	const next = "another fake password"
-	want(t, f.ChangePassword(sess, "wrong", next, f.next(), me), fault.WrongPass)
-	if err := f.ChangePassword(sess, password, next, f.next(), me); err != nil {
+	want(t, f.ChangePassword(sess, "wrong", next, f.next()), fault.WrongPass)
+	if err := f.ChangePassword(sess, password, next, f.next()); err != nil {
 		t.Fatal(err)
 	}
 	_, err := f.Session(other)
@@ -243,18 +259,18 @@ func TestChangePasswordClosesOtherSessions(t *testing.T) {
 func TestChangeAuthenticator(t *testing.T) {
 	f := setup(t)
 	sess, _ := f.Session(f.token)
-	want(t, f.FinishNewTOTP(sess, "000000", me), fault.Conflict)
-	text, _, err := f.StartNewTOTP(sess, password, f.codes[1], "h", me)
+	want(t, f.FinishNewTOTP(sess, "000000"), fault.Conflict)
+	text, _, err := f.StartNewTOTP(sess, password, f.codes[1], "h")
 	if err != nil {
 		t.Fatal(err)
 	}
 	old := f.next()
 	f.secret, _ = b32.DecodeString(text)
-	want(t, f.FinishNewTOTP(sess, old, me), fault.WrongCode)
-	if err := f.FinishNewTOTP(sess, f.code(), me); err != nil {
+	want(t, f.FinishNewTOTP(sess, old), fault.WrongCode)
+	if err := f.FinishNewTOTP(sess, f.code()); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Confirm(f.next(), me); err != nil {
+	if err := f.Confirm(f.session(), f.next()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -274,4 +290,96 @@ func TestResetAccountKeepsTheVault(t *testing.T) {
 	if n != 1 {
 		t.Fatal("projects lost")
 	}
+}
+
+func TestParallelTriesDoNotGetAroundTheLimit(t *testing.T) {
+	f := setup(t)
+	sess := f.session()
+	var wrong atomic.Int32
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Go(func() {
+			if fault.Is(f.Confirm(sess, "000000"), fault.WrongCode) {
+				wrong.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := wrong.Load(); n != freeAttempts {
+		t.Fatalf("%d codes were tried", n)
+	}
+}
+
+func TestAStrangerCannotLockTheOwnerOut(t *testing.T) {
+	f := setup(t)
+	sess := f.session()
+	for i := range 11 { // more than freeAttemptsAll failures
+		for range freeAttempts {
+			_, err := f.Login(tooLong, Client{IP: fmt.Sprintf("192.0.2.%d", 100+i)})
+			want(t, err, fault.WrongPass)
+		}
+	}
+	if err := f.Confirm(sess, f.next()); err != nil {
+		t.Fatal(err)
+	}
+	half, err := f.Login(password, me)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.Verify(half, f.next(), me); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOneIPv6NetworkIsOneAddress(t *testing.T) {
+	f := setup(t)
+	for i := range freeAttempts {
+		_, err := f.Login(tooLong, Client{IP: fmt.Sprintf("2001:db8::%d", i+1)})
+		want(t, err, fault.WrongPass)
+	}
+	_, err := f.Login("wrong", Client{IP: "2001:db8::ffff"})
+	want(t, err, fault.Blocked)
+}
+
+func TestCodesAtLoginShareALimit(t *testing.T) {
+	f := setup(t)
+	half, _ := f.Login(password, me)
+	n := 0
+	for i := range 200 {
+		_, _, err := f.Verify(half, "000000", Client{IP: fmt.Sprintf("192.0.2.%d", i)})
+		if fault.Is(err, fault.WrongCode) {
+			n++
+		}
+	}
+	if n != freeAttemptsAll {
+		t.Fatal(n)
+	}
+}
+
+func TestSessionIsRecentAfterACode(t *testing.T) {
+	f := setup(t)
+	if !f.session().Recent {
+		t.Fatal("just signed in")
+	}
+	f.clock.Advance(confirmLife)
+	sess := f.session()
+	if sess.Recent {
+		t.Fatal("too old")
+	}
+	want(t, f.Confirm(sess, "000000"), fault.WrongCode)
+	if f.session().Recent {
+		t.Fatal("a wrong code confirms nothing")
+	}
+	if err := f.Confirm(sess, f.next()); err != nil {
+		t.Fatal(err)
+	}
+	if !f.session().Recent {
+		t.Fatal("confirmed")
+	}
+}
+
+func TestNameOfTheServerIsReserved(t *testing.T) {
+	f := setup(t)
+	_, err := f.Rename(" bRaIsE ")
+	want(t, err, fault.Invalid)
 }

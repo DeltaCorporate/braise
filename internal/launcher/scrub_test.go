@@ -14,6 +14,11 @@ func TestScrub(t *testing.T) {
 		{"aaa a", hot("a"), "••• •••"},
 		{"port 80", []item{{Value: "80"}}, "port 80"}, // short and not live: too common to be a leak
 		{"nothing here", hot("(.*"), "nothing here"},
+		{"cannot reach postgres://app:fake-pass-1@db.test/x", []item{{Value: "db.test"}, {Value: "postgres://app:fake-pass-1@db.test/x"}}, "cannot reach •••"},
+		{"password fake-pass-1 rejected", []item{{Value: "postgres://app:fake-pass-1@db.test/x"}}, "password ••• rejected"},
+		{`bad "fake\"quote"`, []item{{Value: `fake"quote`}}, `bad "•••"`},
+		{"in fake%2Fslash", []item{{Value: "fake/slash"}}, "in •••"},
+		{"line second-line", []item{{Value: "first-line\nsecond-line"}}, "line •••"},
 		{"é10é x", hot("10"), "••• x"},
 	} {
 		if got := scrub(c.text, c.vars); got != c.want {

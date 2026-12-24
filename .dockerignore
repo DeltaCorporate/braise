@@ -1,0 +1,11 @@
+*
+!cmd
+!internal
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+!web
+web/node_modules
+!go.mod
+!go.sum
+!node/index.js
+!examples

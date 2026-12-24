@@ -8,12 +8,12 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/DeltaCorporate/braise/internal/brand"
 	"github.com/DeltaCorporate/braise/internal/clock"
 	"github.com/DeltaCorporate/braise/internal/fault"
 	"github.com/DeltaCorporate/braise/internal/store"
@@ -26,8 +26,10 @@ const (
 	minPassword     = 12
 	maxPassword     = 256
 	recoveryCount   = 10
-	freeAttempts    = 5  // per address
-	freeAttemptsAll = 50 // all addresses together
+	confirmLife     = 15 * time.Minute // a session may change things this long after a code
+	freeAttempts    = 5                // per address, or per open session
+	freeAttemptsAll = 50               // codes tried at login, all addresses together
+	maxQueue        = 8                // passwords waiting to be checked
 	maxBlock        = time.Hour
 	forgetFailures  = 24 * time.Hour
 )
@@ -48,6 +50,8 @@ type Session struct {
 	ID       int64
 	CSRF     string
 	Verified bool
+	// Recent tells that the second factor was given a short while ago.
+	Recent bool
 }
 
 // SessionInfo describes a session in the settings page.
@@ -68,11 +72,12 @@ type Service struct {
 	mu         sync.Mutex
 	setupCode  string // empty once the account exists
 	newSecrets map[string][]byte
+	queue      chan struct{}
 }
 
 // New returns the service. When no account exists, it draws the first-launch code.
 func New(db *store.DB, c clock.Clock) (*Service, error) {
-	s := &Service{db: db, clock: c, newSecrets: map[string][]byte{}}
+	s := &Service{db: db, clock: c, newSecrets: map[string][]byte{}, queue: make(chan struct{}, maxQueue)}
 	exists, err := s.HasAccount()
 	if err != nil {
 		return nil, err
@@ -133,6 +138,9 @@ func checkName(name string) (string, error) {
 	if name == "" || utf8.RuneCountInString(name) > 45 {
 		return "", fault.New(fault.Invalid, "Choisis un nom de 45 caractères au plus.")
 	}
+	if strings.EqualFold(name, brand.Name) {
+		return "", fault.New(fault.Invalid, "Ce nom désigne le serveur dans le journal. Choisis-en un autre.")
+	}
 	return name, nil
 }
 
@@ -141,13 +149,14 @@ func (s *Service) checkSetup(code string, c Client) error {
 	if s.setupCode == "" {
 		return fault.New(fault.Conflict, "Le premier lancement est déjà terminé.")
 	}
-	if err := s.blocked(c); err != nil {
+	try, err := s.attempt(byAddress(c))
+	if err != nil {
 		return err
 	}
 	if subtle.ConstantTimeCompare([]byte(normalise(code)), []byte(normalise(s.setupCode))) != 1 {
-		return s.fail(c, errSetupCode)
+		return errSetupCode
 	}
-	return nil
+	return try.refund()
 }
 
 // StartSetup checks the first-launch code and draws the TOTP secret.
@@ -237,18 +246,28 @@ func (s *Service) openSession(tx *sql.Tx, c Client, verified bool) (string, erro
 	if len(agent) > 200 {
 		agent = strings.ToValidUTF8(agent[:200], "")
 	}
-	_, err := tx.Exec("INSERT INTO sessions (hash, csrf, verified, created_at, seen_at, expires_at, ip, agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		hash(token), base64.RawURLEncoding.EncodeToString(csrf), verified, now.UnixMilli(), now.UnixMilli(), now.Add(life).UnixMilli(), c.IP, agent)
+	_, err := tx.Exec("INSERT INTO sessions (hash, csrf, verified, created_at, seen_at, confirmed_at, expires_at, ip, agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		hash(token), base64.RawURLEncoding.EncodeToString(csrf), verified, now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), now.Add(life).UnixMilli(), c.IP, agent)
 	return token, err
 }
 
 // Login checks the password and opens a session that is useless until Verify.
 func (s *Service) Login(password string, c Client) (string, error) {
-	if err := s.blocked(c); err != nil {
+	// Each check takes 32 MB and some time: refuse a crowd instead of making the owner wait.
+	select {
+	case s.queue <- struct{}{}:
+		defer func() { <-s.queue }()
+	default:
+		e := fault.New(fault.Blocked, "Trop de connexions en même temps. Réessaie dans un instant.")
+		e.RetryAfter = time.Second
+		return "", e
+	}
+	try, err := s.attempt(byAddress(c))
+	if err != nil {
 		return "", err
 	}
 	var encoded string
-	err := s.db.QueryRow("SELECT password_hash FROM account").Scan(&encoded)
+	err = s.db.QueryRow("SELECT password_hash FROM account").Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fault.New(fault.Conflict, "Le premier lancement n’est pas terminé.")
 	}
@@ -256,7 +275,10 @@ func (s *Service) Login(password string, c Client) (string, error) {
 		return "", err
 	}
 	if len(password) > maxPassword*4 || !checkPassword(encoded, password) {
-		return "", s.fail(c, errWrongPassword)
+		return "", errWrongPassword
+	}
+	if err := try.refund(); err != nil {
+		return "", err
 	}
 	var token string
 	err = s.db.Tx(func(tx *sql.Tx) error {
@@ -276,7 +298,7 @@ func (s *Service) Verify(token, code string, c Client) (full string, usedRecover
 	if half.Verified {
 		return "", false, fault.New(fault.Conflict, "Tu es déjà connecté.")
 	}
-	usedRecovery, err = s.secondFactor(code, true, c)
+	usedRecovery, err = s.secondFactor(code, true, atLogin(c))
 	if err != nil {
 		return "", false, err
 	}
@@ -291,17 +313,24 @@ func (s *Service) Verify(token, code string, c Client) (full string, usedRecover
 }
 
 // Confirm asks for a fresh TOTP code before a sensitive action.
-func (s *Service) Confirm(code string, c Client) error {
-	_, err := s.secondFactor(code, false, c)
+func (s *Service) Confirm(sess Session, code string) error {
+	return s.confirm(sess, code, false)
+}
+
+func (s *Service) confirm(sess Session, code string, allowRecovery bool) error {
+	if _, err := s.secondFactor(code, allowRecovery, bySession(sess)); err != nil {
+		return err
+	}
+	_, err := s.db.Exec("UPDATE sessions SET confirmed_at = ? WHERE id = ?", s.clock.Now().UnixMilli(), sess.ID)
 	return err
 }
 
-func (s *Service) secondFactor(code string, allowRecovery bool, c Client) (recovery bool, err error) {
-	if err := s.blocked(c); err != nil {
+func (s *Service) secondFactor(code string, allowRecovery bool, who []bucket) (recovery bool, err error) {
+	try, err := s.attempt(who)
+	if err != nil {
 		return false, err
 	}
 	code = normalise(code)
-	failure := errWrongCode
 	err = s.db.Tx(func(tx *sql.Tx) error {
 		if allowRecovery && len(code) == 16 {
 			res, err := tx.Exec("UPDATE recovery_codes SET used_at = ? WHERE hash = ? AND used_at IS NULL", s.clock.Now().UnixMilli(), hash(code))
@@ -328,26 +357,22 @@ func (s *Service) secondFactor(code string, allowRecovery bool, c Client) (recov
 			return errWrongCode
 		}
 		if counter <= last {
-			failure = errUsedCode
 			return errUsedCode
 		}
 		_, err = tx.Exec("UPDATE account SET totp_counter = ?", counter)
 		return err
 	})
-	if fault.Is(err, fault.WrongCode) {
-		return false, s.fail(c, failure)
-	}
 	if err != nil {
 		return false, err
 	}
-	return recovery, s.forgive(c)
+	return recovery, try.forgive()
 }
 
 func (s *Service) lookup(token string) (Session, error) {
 	var out Session
-	var seen, expires int64
-	err := s.db.QueryRow("SELECT id, csrf, verified, seen_at, expires_at FROM sessions WHERE hash = ?", hash(token)).
-		Scan(&out.ID, &out.CSRF, &out.Verified, &seen, &expires)
+	var seen, confirmed, expires int64
+	err := s.db.QueryRow("SELECT id, csrf, verified, seen_at, confirmed_at, expires_at FROM sessions WHERE hash = ?", hash(token)).
+		Scan(&out.ID, &out.CSRF, &out.Verified, &seen, &confirmed, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, errNoSession
 	}
@@ -358,6 +383,7 @@ func (s *Service) lookup(token string) (Session, error) {
 	if now.UnixMilli() >= expires || now.UnixMilli() >= seen+sessionIdle.Milliseconds() {
 		return Session{}, errNoSession
 	}
+	out.Recent = out.Verified && now.UnixMilli() < confirmed+confirmLife.Milliseconds()
 	if now.UnixMilli()-seen > time.Minute.Milliseconds() {
 		if _, err := s.db.Exec("UPDATE sessions SET seen_at = ? WHERE id = ?", now.UnixMilli(), out.ID); err != nil {
 			return Session{}, err
@@ -425,31 +451,24 @@ func (s *Service) Name() (string, error) {
 }
 
 // Rename changes the displayed name.
-func (s *Service) Rename(name string) error {
+func (s *Service) Rename(name string) (string, error) {
 	name, err := checkName(name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = s.db.Exec("UPDATE account SET name = ?", name)
-	return err
+	return name, err
 }
 
 // ChangePassword needs the current password and a code, and closes the other sessions.
-func (s *Service) ChangePassword(sess Session, current, next, code string, c Client) error {
+func (s *Service) ChangePassword(sess Session, current, next, code string) error {
 	if err := checkNewPassword(next); err != nil {
 		return err
 	}
-	if err := s.blocked(c); err != nil {
+	if err := s.checkCurrent(sess, current); err != nil {
 		return err
 	}
-	var encoded string
-	if err := s.db.QueryRow("SELECT password_hash FROM account").Scan(&encoded); err != nil {
-		return err
-	}
-	if len(current) > maxPassword*4 || !checkPassword(encoded, current) {
-		return s.fail(c, errWrongPassword)
-	}
-	if err := s.Confirm(code, c); err != nil {
+	if err := s.Confirm(sess, code); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec("UPDATE account SET password_hash = ?", hashPassword(next)); err != nil {
@@ -458,9 +477,25 @@ func (s *Service) ChangePassword(sess Session, current, next, code string, c Cli
 	return s.LogoutOthers(sess.ID)
 }
 
+// checkCurrent asks for the password again in an open session.
+func (s *Service) checkCurrent(sess Session, password string) error {
+	try, err := s.attempt(bySession(sess))
+	if err != nil {
+		return err
+	}
+	var encoded string
+	if err := s.db.QueryRow("SELECT password_hash FROM account").Scan(&encoded); err != nil {
+		return err
+	}
+	if len(password) > maxPassword*4 || !checkPassword(encoded, password) {
+		return errWrongPassword
+	}
+	return try.refund()
+}
+
 // NewRecoveryCodes replaces every recovery code.
-func (s *Service) NewRecoveryCodes(code string, c Client) (codes []string, err error) {
-	if err := s.Confirm(code, c); err != nil {
+func (s *Service) NewRecoveryCodes(sess Session, code string) (codes []string, err error) {
+	if err := s.Confirm(sess, code); err != nil {
 		return nil, err
 	}
 	err = s.db.Tx(func(tx *sql.Tx) error {
@@ -479,18 +514,11 @@ func (s *Service) RecoveryLeft() (int, error) {
 
 // StartNewTOTP draws a secret for a new authenticator. It needs the password and either
 // the current authenticator or a recovery code.
-func (s *Service) StartNewTOTP(sess Session, password, code, host string, c Client) (secret, uri string, err error) {
-	if err := s.blocked(c); err != nil {
+func (s *Service) StartNewTOTP(sess Session, password, code, host string) (secret, uri string, err error) {
+	if err := s.checkCurrent(sess, password); err != nil {
 		return "", "", err
 	}
-	var encoded string
-	if err := s.db.QueryRow("SELECT password_hash FROM account").Scan(&encoded); err != nil {
-		return "", "", err
-	}
-	if len(password) > maxPassword*4 || !checkPassword(encoded, password) {
-		return "", "", s.fail(c, errWrongPassword)
-	}
-	if _, err := s.secondFactor(code, true, c); err != nil {
+	if err := s.confirm(sess, code, true); err != nil {
 		return "", "", err
 	}
 	raw := newTOTPSecret()
@@ -501,19 +529,23 @@ func (s *Service) StartNewTOTP(sess Session, password, code, host string, c Clie
 }
 
 // FinishNewTOTP switches to the new authenticator once it has proved it works.
-func (s *Service) FinishNewTOTP(sess Session, code string, c Client) error {
-	if err := s.blocked(c); err != nil {
-		return err
-	}
+func (s *Service) FinishNewTOTP(sess Session, code string) error {
 	s.mu.Lock()
 	secret := s.newSecrets[sess.CSRF]
 	s.mu.Unlock()
 	if secret == nil {
 		return fault.New(fault.Conflict, "Recommence le changement d’application.")
 	}
+	try, err := s.attempt(bySession(sess))
+	if err != nil {
+		return err
+	}
 	counter, ok := matchTOTP(secret, normalise(code), s.clock.Now())
 	if !ok {
-		return s.fail(c, errWrongCode)
+		return errWrongCode
+	}
+	if err := try.forgive(); err != nil {
+		return err
 	}
 	if _, err := s.db.Exec("UPDATE account SET totp_secret = ?, totp_counter = ?", s.db.Vault.Seal(store.TOTPContext, secret), counter); err != nil {
 		return err
@@ -535,72 +567,4 @@ func ResetAccount(db *store.DB) error {
 		}
 		return nil
 	})
-}
-
-func buckets(c Client) map[string]int {
-	return map[string]int{"ip:" + c.IP: freeAttempts, "all": freeAttemptsAll}
-}
-
-func (s *Service) blocked(c Client) error {
-	now := s.clock.Now()
-	for bucket := range buckets(c) {
-		var until int64
-		err := s.db.QueryRow("SELECT blocked_until FROM attempts WHERE bucket = ?", bucket).Scan(&until)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if wait := time.UnixMilli(until).Sub(now); wait > 0 {
-			return blockedFor(wait)
-		}
-	}
-	return nil
-}
-
-func blockedFor(wait time.Duration) error {
-	minutes := int((wait + time.Minute - 1) / time.Minute)
-	text := "Trop d’essais. Réessaie dans une minute."
-	if minutes > 1 {
-		text = fmt.Sprintf("Trop d’essais. Réessaie dans %d minutes.", minutes)
-	}
-	e := fault.New(fault.Blocked, text)
-	e.RetryAfter = wait
-	return e
-}
-
-// fail records a failed attempt, blocks when there are too many, and returns cause.
-func (s *Service) fail(c Client, cause error) error {
-	now := s.clock.Now()
-	err := s.db.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("DELETE FROM attempts WHERE last_at < ? AND blocked_until < ?", now.Add(-forgetFailures).UnixMilli(), now.UnixMilli()); err != nil {
-			return err
-		}
-		for bucket, free := range buckets(c) {
-			var n int
-			if err := tx.QueryRow("INSERT INTO attempts (bucket, failures, last_at) VALUES (?, 1, ?) ON CONFLICT (bucket) DO UPDATE SET failures = failures + 1, last_at = excluded.last_at RETURNING failures",
-				bucket, now.UnixMilli()).Scan(&n); err != nil {
-				return err
-			}
-			if n >= free {
-				// One minute, then twice as long each time, up to an hour.
-				wait := min(time.Minute<<min(n-free, 6), maxBlock)
-				if _, err := tx.Exec("UPDATE attempts SET blocked_until = ? WHERE bucket = ?", now.Add(wait).UnixMilli(), bucket); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return cause
-}
-
-// forgive clears the counters after a complete proof of identity.
-func (s *Service) forgive(c Client) error {
-	_, err := s.db.Exec("DELETE FROM attempts WHERE bucket IN (?, 'all')", "ip:"+c.IP)
-	return err
 }

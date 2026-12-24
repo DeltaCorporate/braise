@@ -50,3 +50,52 @@ C'est la règle de la RFC 6238 : un code vu par-dessus l'épaule ne vaut plus ri
 ## 11. Le nom à un seul endroit
 
 `internal/brand` côté Go et `web/src/brand.ts` côté interface portent le nom et les préfixes.
+
+## 12. Un code aussi pour créer un jeton
+
+Un jeton donne toutes les valeurs d'un environnement. Sans ce contrôle, une session volée contournerait le code demandé pour afficher ou exporter.
+
+Changer une variable revient au même : `NODE_OPTIONS`, par exemple, fait exécuter du code à l'application. Tout changement demande donc un code saisi depuis moins de quinze minutes. Se connecter compte. Prix : un code de temps en temps ; la page le demande par-dessus la fenêtre ouverte, puis reprend. Révoquer un jeton et se déconnecter n'attendent jamais.
+
+## 13. Un jeton par processus
+
+Deux lanceurs avec le même jeton rendraient l'état affiché faux. Le second est refusé avec un message clair. Prix : deux répliques demandent deux applications dans l'interface.
+
+## 14. Le fichier à chaud : un accusé de lecture, nom par nom
+
+L'application répond quelle version elle a lue, ce qu'elle refuse et ce qu'elle n'utilise pas. Le module Node considère qu'une variable est utilisée quand l'application la demande par `get` ou la suit par `on`. Le reste s'affiche « Transmise ». Le fichier est refusé hors d'un tmpfs sous Linux, et lisible par le seul utilisateur du lanceur.
+
+## 15. Vingt versions par variable
+
+Assez pour revenir en arrière, sans garder d'anciens secrets pour toujours.
+
+## 16. Pas de HSTS
+
+Le certificat vient d'une autorité locale : après un changement de nom ou de clé, HSTS enfermerait dehors le propriétaire. Le serveur ne parle de toute façon jamais HTTP, sauf derrière un proxy déclaré.
+
+## 17. L'interface, là où la maquette ne dit rien
+
+- La nouvelle valeur se tape sur plusieurs lignes si besoin ; vide, elle garde la valeur actuelle.
+- Renommer, supprimer et exporter un projet se trouvent dans le menu d'affichage.
+- Une valeur affichée disparaît au bout de vingt secondes.
+- Les pages de la charte graphique ne sont pas reprises.
+
+## 18. Une image vide
+
+`scratch`, deux binaires, un utilisateur sans droits, système de fichiers en lecture seule. Les applications y prennent aussi leur lanceur, par `COPY --from`. Prix : pas de shell pour dépanner, d'où les commandes du serveur (`check`, `restore`, `reset-account`…).
+
+## 19. Des tests sur une horloge fausse, dans les vrais binaires
+
+L'option de compilation `testclock` lit l'heure dans un fichier. Elle n'existe pas dans les binaires livrés. Les tests du navigateur avancent ainsi de sept heures en un instant, sans rien simuler d'autre.
+
+## 20. Dépendances
+
+Serveur et lanceur : `modernc.org/sqlite` (base), `golang.org/x/crypto` (chiffrement, Argon2id), `golang.org/x/sys`, `github.com/coder/websocket`, `rsc.io/qr`. Interface : `preact`. Le reste ne sert qu'à construire et à tester. Le module Node et l'exemple Python n'en ont aucune.
+
+## 21. Bloquer celui qui essaie, pas le propriétaire
+
+Les essais sont comptés avant la vérification, par adresse (par réseau /64 en IPv6) ou par session ouverte. La seule limite commune porte sur les codes à la connexion : il faut déjà connaître le mot de passe pour l'atteindre. Prix : un attaquant qui possède beaucoup d'adresses IPv4 a droit à plus de mots de passe, toujours suivis du code TOTP.
+
+## 22. La raison d'un refus vient de l'application
+
+Elle est utile (« au moins 100 attendu »), donc gardée. Le lanceur y masque les valeurs connues, leurs formes échappées et les identifiants contenus dans une adresse. Ce masquage ne peut pas être parfait : une application ne doit pas écrire une valeur dans ses erreurs.

@@ -9,9 +9,11 @@ import (
 	"github.com/DeltaCorporate/braise/internal/fault"
 )
 
+// Routes registered with "user" refuse to change anything when the last code is too old. Routes
+// registered with "coded" ask for a code themselves, or only close doors.
 type register func(string, func(*http.Request, auth.Session, string) (any, error))
 
-func (s *Server) accountRoutes(user register) {
+func (s *Server) accountRoutes(user, coded register) {
 	user("GET /api/account", func(_ *http.Request, sess auth.Session, name string) (any, error) {
 		left, err := s.auth.RecoveryLeft()
 		if err != nil {
@@ -20,16 +22,20 @@ func (s *Server) accountRoutes(user register) {
 		sessions, err := s.auth.Sessions(sess.ID)
 		return map[string]any{"name": name, "recoveryLeft": left, "sessions": sessions}, err
 	})
-	user("POST /api/account/name", func(r *http.Request, _ auth.Session, _ string) (any, error) {
+	user("POST /api/account/name", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		in, err := read[struct {
 			Name string `json:"name"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.auth.Rename(in.Name)
+		next, err := s.auth.Rename(in.Name)
+		if err != nil || next == name {
+			return nil, err
+		}
+		return nil, s.core.Record(name, "Modification", "Nom affiché : "+next)
 	})
-	user("POST /api/account/password", func(r *http.Request, sess auth.Session, name string) (any, error) {
+	coded("POST /api/account/password", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		in, err := read[struct {
 			Current string `json:"current"`
 			Next    string `json:"next"`
@@ -38,24 +44,24 @@ func (s *Server) accountRoutes(user register) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.auth.ChangePassword(sess, in.Current, in.Next, in.Code, s.client(r)); err != nil {
+		if err := s.auth.ChangePassword(sess, in.Current, in.Next, in.Code); err != nil {
 			return nil, err
 		}
 		s.hub.recheckSessions()
 		return nil, s.core.Record(name, "Modification", "Mot de passe")
 	})
-	user("POST /api/account/recovery", func(r *http.Request, _ auth.Session, name string) (any, error) {
+	coded("POST /api/account/recovery", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		code, err := readCode(r)
 		if err != nil {
 			return nil, err
 		}
-		codes, err := s.auth.NewRecoveryCodes(code, s.client(r))
+		codes, err := s.auth.NewRecoveryCodes(sess, code)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"recovery": codes}, s.core.Record(name, "Création", "Codes de secours")
 	})
-	user("POST /api/account/totp/start", func(r *http.Request, sess auth.Session, _ string) (any, error) {
+	coded("POST /api/account/totp/start", func(r *http.Request, sess auth.Session, _ string) (any, error) {
 		in, err := read[struct {
 			Password string `json:"password"`
 			Code     string `json:"code"`
@@ -63,24 +69,31 @@ func (s *Server) accountRoutes(user register) {
 		if err != nil {
 			return nil, err
 		}
-		secret, uri, err := s.auth.StartNewTOTP(sess, in.Password, in.Code, hostname(r.Host), s.client(r))
+		secret, uri, err := s.auth.StartNewTOTP(sess, in.Password, in.Code, hostname(r.Host))
 		if err != nil {
 			return nil, err
 		}
 		return newTOTPView(secret, uri)
 	})
-	user("POST /api/account/totp/finish", func(r *http.Request, sess auth.Session, name string) (any, error) {
+	coded("POST /api/account/totp/finish", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		code, err := readCode(r)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.auth.FinishNewTOTP(sess, code, s.client(r)); err != nil {
+		if err := s.auth.FinishNewTOTP(sess, code); err != nil {
 			return nil, err
 		}
 		s.hub.recheckSessions()
 		return nil, s.core.Record(name, "Modification", "Double authentification")
 	})
-	user("POST /api/account/logout-others", func(_ *http.Request, sess auth.Session, name string) (any, error) {
+	coded("POST /api/confirm", func(r *http.Request, sess auth.Session, _ string) (any, error) {
+		code, err := readCode(r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.auth.Confirm(sess, code)
+	})
+	coded("POST /api/account/logout-others", func(_ *http.Request, sess auth.Session, name string) (any, error) {
 		if err := s.auth.LogoutOthers(sess.ID); err != nil {
 			return nil, err
 		}
@@ -106,7 +119,7 @@ func (s *Server) accountRoutes(user register) {
 		return nil, s.core.Record(name, "Modification", "Sauvegarde automatique")
 	})
 	user("POST /api/backups/run", func(_ *http.Request, _ auth.Session, name string) (any, error) {
-		file, err := s.backups.Run()
+		file, err := s.backups.Now()
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +136,7 @@ func readCode(r *http.Request) (string, error) {
 	return in.Code, err
 }
 
-func (s *Server) vaultRoutes(user register) {
+func (s *Server) vaultRoutes(user, coded register) {
 	user("GET /api/projects", func(*http.Request, auth.Session, string) (any, error) { return s.core.Overview() })
 	user("POST /api/projects", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		in, err := read[struct {
@@ -148,8 +161,8 @@ func (s *Server) vaultRoutes(user register) {
 		}
 		return nil, s.core.RenameProject(name, id, in.Name)
 	})
-	user("POST /api/projects/{id}/delete", func(r *http.Request, _ auth.Session, name string) (any, error) {
-		id, err := s.confirmed(r)
+	coded("POST /api/projects/{id}/delete", func(r *http.Request, sess auth.Session, name string) (any, error) {
+		id, err := s.confirmed(r, sess)
 		if err != nil {
 			return nil, err
 		}
@@ -224,8 +237,8 @@ func (s *Server) vaultRoutes(user register) {
 		n, err := s.core.Import(name, id, in.Text, in.Hot, in.When)
 		return map[string]any{"count": n}, err
 	})
-	user("POST /api/envs/{id}/export", func(r *http.Request, _ auth.Session, name string) (any, error) {
-		id, err := s.confirmed(r)
+	coded("POST /api/envs/{id}/export", func(r *http.Request, sess auth.Session, name string) (any, error) {
+		id, err := s.confirmed(r, sess)
 		if err != nil {
 			return nil, err
 		}
@@ -240,7 +253,7 @@ func (s *Server) vaultRoutes(user register) {
 		}
 		return s.core.History(id)
 	})
-	user("POST /api/variables/{id}/reveal", func(r *http.Request, _ auth.Session, name string) (any, error) {
+	coded("POST /api/variables/{id}/reveal", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return nil, err
@@ -252,7 +265,7 @@ func (s *Server) vaultRoutes(user register) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.auth.Confirm(in.Code, s.client(r)); err != nil {
+		if err := s.auth.Confirm(sess, in.Code); err != nil {
 			return nil, err
 		}
 		return s.core.Reveal(name, id, in.Version)
@@ -260,7 +273,7 @@ func (s *Server) vaultRoutes(user register) {
 
 	// A token reads every value of its environment: handing one out needs the second factor,
 	// otherwise a stolen session would get around it.
-	user("POST /api/envs/{id}/apps", func(r *http.Request, _ auth.Session, name string) (any, error) {
+	coded("POST /api/envs/{id}/apps", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return nil, err
@@ -275,21 +288,21 @@ func (s *Server) vaultRoutes(user register) {
 		if err := s.core.CheckApp(id, in.Name); err != nil {
 			return nil, err
 		}
-		if err := s.auth.Confirm(in.Code, s.client(r)); err != nil {
+		if err := s.auth.Confirm(sess, in.Code); err != nil {
 			return nil, err
 		}
 		app, token, err := s.core.AddApp(name, id, in.Name)
 		return map[string]any{"id": app, "token": token}, err
 	})
-	user("POST /api/apps/{id}/token", func(r *http.Request, _ auth.Session, name string) (any, error) {
-		id, err := s.confirmed(r)
+	coded("POST /api/apps/{id}/token", func(r *http.Request, sess auth.Session, name string) (any, error) {
+		id, err := s.confirmed(r, sess)
 		if err != nil {
 			return nil, err
 		}
 		token, err := s.core.RenewToken(name, id)
 		return map[string]any{"token": token}, err
 	})
-	user("POST /api/apps/{id}/revoke", func(r *http.Request, _ auth.Session, name string) (any, error) {
+	coded("POST /api/apps/{id}/revoke", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return nil, err
@@ -319,7 +332,7 @@ func (s *Server) vaultRoutes(user register) {
 }
 
 // confirmed reads the id of the path and checks the code sent in the body.
-func (s *Server) confirmed(r *http.Request) (int64, error) {
+func (s *Server) confirmed(r *http.Request, sess auth.Session) (int64, error) {
 	id, err := pathID(r)
 	if err != nil {
 		return 0, err
@@ -328,5 +341,5 @@ func (s *Server) confirmed(r *http.Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return id, s.auth.Confirm(code, s.client(r))
+	return id, s.auth.Confirm(sess, code)
 }

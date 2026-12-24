@@ -180,7 +180,8 @@ func (s *Service) Seen(app int64, launcher string, connected bool) error {
 }
 
 // StateFor builds the complete state an application needs, and logs the reading when it is sent.
-func (s *Service) StateFor(app int64, etag string) (*proto.State, string, error) {
+// The token is checked with the same view of the database: a revoked one gets nothing.
+func (s *Service) StateFor(app int64, token, etag string) (*proto.State, string, error) {
 	env, name, err := s.app(s.db, app)
 	if err != nil {
 		return nil, "", err
@@ -191,6 +192,13 @@ func (s *Service) StateFor(app int64, etag string) (*proto.State, string, error)
 		return nil, "", err
 	}
 	defer tx.Rollback()
+	valid, err := exists(tx, "SELECT 1 FROM apps WHERE id = ? AND token_hash = ?", app, tokenHash(token))
+	if err != nil {
+		return nil, "", err
+	}
+	if !valid {
+		return nil, "", fault.New(proto.TokenRevoked, "Jeton révoqué.")
+	}
 	var planAt sql.NullInt64
 	if err := tx.QueryRow("SELECT plan_at FROM environments WHERE id = ?", env).Scan(&planAt); err != nil {
 		return nil, "", err

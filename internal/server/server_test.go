@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -526,5 +528,126 @@ func TestNoValueLeaks(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), token) {
 		t.Error("the server log holds the value or the token")
+	}
+}
+
+func TestChangingNeedsARecentCode(t *testing.T) {
+	s := open(t, nil)
+	s.signUp()
+	env := s.project("Atlas")
+	s.set(env, "PIN", "4821", false)
+	id, _ := s.token(env, "api")
+	s.clock.Advance(20 * time.Minute)
+	all := map[string]any{"text": "PIN=4821"}
+	for path, body := range map[string]any{
+		fmt.Sprintf("/api/envs/%d/changes", env):        map[string]any{"changes": []map[string]any{{"name": "NODE_OPTIONS", "value": "x"}}, "when": map[string]any{"now": true}},
+		fmt.Sprintf("/api/envs/%d/import", env):         map[string]any{"text": "A=1", "hot": []string{}, "when": map[string]any{}},
+		fmt.Sprintf("/api/envs/%d/import/preview", env): all,
+		fmt.Sprintf("/api/envs/%d/plan", env):           map[string]any{"now": true},
+		fmt.Sprintf("/api/envs/%d/plan/cancel", env):    map[string]any{},
+		fmt.Sprintf("/api/apps/%d/delete", id):          map[string]any{},
+		"/api/projects":                                 map[string]any{"name": "Other"},
+		"/api/projects/1/name":                          map[string]any{"name": "Other"},
+		"/api/account/name":                             map[string]any{"name": "Other"},
+		"/api/backups/run":                              map[string]any{},
+		"/api/backups/settings":                         map[string]any{"enabled": false, "time": "03:30", "timezone": "UTC"},
+	} {
+		if a := s.post(path, body); a.status != 403 || !strings.Contains(a.text, `"confirm"`) {
+			t.Errorf("%s: %d %s", path, a.status, a.text)
+		}
+	}
+	if a := s.post("/api/confirm", map[string]string{"code": s.code()}); a.status != 200 {
+		t.Fatal(a.text)
+	}
+	if a := s.post(fmt.Sprintf("/api/envs/%d/import/preview", env), all); a.status != 200 {
+		t.Fatal(a.text)
+	}
+	// Closing a door never waits.
+	s.clock.Advance(20 * time.Minute)
+	if a := s.post(fmt.Sprintf("/api/apps/%d/revoke", id), nil); a.status != 200 {
+		t.Fatal(a.text)
+	}
+}
+
+func TestAStrangerSendsLittle(t *testing.T) {
+	s := open(t, nil)
+	s.signUp()
+	s.client.Jar = nil
+	if a := s.post("/api/login", map[string]string{"password": strings.Repeat("x", 5000)}); a.status != 422 {
+		t.Fatal(a.status, a.text)
+	}
+}
+
+func TestAnApplicationCannotFillTheTrail(t *testing.T) {
+	s := open(t, nil)
+	s.signUp()
+	_, token := s.token(s.project("Atlas"), "api")
+	conn, _, err := s.launcher(token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receive(t, conn)
+	go func() {
+		for range 1000 {
+			if conn.Write(t.Context(), websocket.MessageText, []byte(`{"kind":"started","versions":[]}`)) != nil {
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err = conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatal(err)
+	}
+	if _, res, err := s.launcher(token, ""); err == nil || res.StatusCode != 429 {
+		t.Fatal("coming back must not reset the quota")
+	}
+	s.clock.Advance(time.Minute)
+	if _, _, err := s.launcher(token, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLimitListener(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inner.Close()
+	l := server.LimitListener(inner, 10, 2)
+	accepted := make(chan net.Conn, 10)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	dial := func() net.Conn {
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	dial()
+	dial()
+	first := <-accepted
+	<-accepted
+	third := dial()
+	third.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := third.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("the third connection must be closed", err)
+	}
+	first.Close()
+	first.Close() // counted once
+	dial()
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the place was not given back")
 	}
 }

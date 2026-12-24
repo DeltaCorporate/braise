@@ -40,7 +40,7 @@ func fill(t *testing.T, db *DB) {
 			db.Vault.Seal(VersionContext(1, 1), []byte(secret))); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("INSERT INTO sessions (hash, csrf, verified, created_at, seen_at, expires_at, ip, agent) VALUES (x'00', '', 1, 0, 0, 0, '', '')"); err != nil {
+		if _, err := tx.Exec("INSERT INTO sessions (hash, csrf, verified, created_at, seen_at, confirmed_at, expires_at, ip, agent) VALUES (x'00', '', 1, 0, 0, 0, 0, '', '')"); err != nil {
 			return err
 		}
 		return db.SetSealedMeta(tx, "ca_key", []byte(secret))
@@ -182,5 +182,41 @@ func TestAuditIsAppendOnly(t *testing.T) {
 		if _, err := db.Exec(q); err == nil {
 			t.Errorf("%s must fail", q)
 		}
+	}
+}
+
+// After a crash the last changes are only in the journal: they must follow the old database.
+func TestRestoreKeepsTheOldJournal(t *testing.T) {
+	live, dir := t.TempDir(), t.TempDir()
+	db, err := Open(DefaultPath(live), key(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	copyPath := filepath.Join(dir, "copy.db")
+	if err := db.Backup(context.Background(), copyPath); err != nil {
+		t.Fatal(err)
+	}
+	fill(t, db)
+	path := DefaultPath(dir)
+	for _, suffix := range []string{"", "-wal"} { // as a crash leaves them
+		data, err := os.ReadFile(DefaultPath(live) + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Restore(copyPath, path, key(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Open(path+".before-restore", key(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if readBack(t, old) != secret {
+		t.Fatal("the last change is lost")
 	}
 }

@@ -2,6 +2,7 @@
   "name": "braise-hot",
   "version": "1.0.0",
   "description": "Live environment variables for Node applications started by braise run",
+  "private": true,
   "license": "MIT",
   "type": "module",
   "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },

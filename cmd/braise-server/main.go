@@ -159,6 +159,12 @@ func lock(dir string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// One connection per application and per open page, a few more while a page loads.
+const (
+	maxConnections = 300
+	maxPerAddress  = 100
+)
+
 func serve(cfg *config.Server, key *vault.Vault) error {
 	// Keeps the memory low after a password check, which needs 32 MB for a moment.
 	debug.SetGCPercent(50)
@@ -220,6 +226,11 @@ func serve(cfg *config.Server, key *vault.Vault) error {
 	if err != nil {
 		return err
 	}
+	perAddress := maxPerAddress
+	if len(cfg.Proxy) > 0 {
+		perAddress = 0
+	}
+	listener = server.LimitListener(listener, maxConnections, perAddress)
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	} else {

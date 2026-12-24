@@ -31,7 +31,8 @@ import (
 const (
 	cookieName = "__Host-" + brand.Slug
 	csrfHeader = "X-CSRF-Token"
-	maxBody    = 1 << 20
+	maxBody    = 1 << 20 // in an open session
+	maxPublic  = 4 << 10 // for everybody else
 )
 
 // Config is what the HTTP layer needs to know.
@@ -58,7 +59,7 @@ type Server struct {
 type Backups interface {
 	Settings() (BackupSettings, error)
 	Configure(BackupSettings) error
-	Run() (string, error)
+	Now() (string, error)
 	List() ([]BackupFile, error)
 }
 
@@ -87,7 +88,7 @@ func (s *Server) routes() {
 	open := func(pattern string, h func(*http.Request) (any, error)) {
 		s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { s.reply(w, r, h) })
 	}
-	user := func(pattern string, h func(*http.Request, auth.Session, string) (any, error)) {
+	signedIn := func(pattern string, recent bool, h func(*http.Request, auth.Session, string) (any, error)) {
 		s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			s.reply(w, r, func(r *http.Request) (any, error) {
 				sess, err := s.session(r)
@@ -96,6 +97,12 @@ func (s *Server) routes() {
 				}
 				if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(sess.CSRF)) != 1 {
 					return nil, fault.New(fault.Forbidden, "Page périmée. Recharge-la.")
+				}
+				if r.Method != http.MethodGet {
+					if recent && !sess.Recent {
+						return nil, fault.New(fault.Confirm, "Confirme avec un code pour continuer.")
+					}
+					r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 				}
 				name, err := s.auth.Name()
 				if err != nil {
@@ -122,8 +129,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/login/verify", s.withCookie(s.verify))
 	s.mux.HandleFunc("POST /api/logout", s.withCookie(s.logout))
 
-	s.accountRoutes(user)
-	s.vaultRoutes(user)
+	user := func(pattern string, h func(*http.Request, auth.Session, string) (any, error)) {
+		signedIn(pattern, true, h)
+	}
+	coded := func(pattern string, h func(*http.Request, auth.Session, string) (any, error)) {
+		signedIn(pattern, false, h)
+	}
+	s.accountRoutes(user, coded)
+	s.vaultRoutes(user, coded)
 }
 
 // ServeHTTP applies the checks shared by every request.
@@ -165,7 +178,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, fault.New(fault.Forbidden, "Origine non autorisée."))
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -242,6 +254,7 @@ var statuses = map[string]int{
 	fault.WrongCode:    http.StatusForbidden,
 	fault.WrongPass:    http.StatusForbidden,
 	fault.Forbidden:    http.StatusForbidden,
+	fault.Confirm:      http.StatusForbidden,
 	fault.Blocked:      http.StatusTooManyRequests,
 	proto.TokenRevoked: http.StatusUnauthorized,
 	proto.TokenUnknown: http.StatusUnauthorized,
@@ -316,6 +329,7 @@ type setCookie func(token string)
 
 func (s *Server) withCookie(h func(*http.Request, setCookie) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPublic)
 		s.reply(w, r, func(r *http.Request) (any, error) {
 			return h(r, func(token string) {
 				c := &http.Cookie{Name: cookieName, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}

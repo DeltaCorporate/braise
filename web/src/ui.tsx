@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon, type IconName } from "./icons";
-import { closeDialog, store, update, useStore } from "./store";
+import { api, closeDialog, store, update, useStore } from "./store";
 import { planLabel } from "./format";
 import type { State } from "./types";
 
@@ -155,6 +155,60 @@ export function DialogHost() {
   return (
     <dialog id="modal" aria-labelledby="modalName" class={(dialog?.node.props as { wide?: boolean } | undefined)?.wide ? "wide" : ""} ref={ref} onClose={() => store.dialog && closeDialog()}>
       {dialog && <div key={dialog.key}>{dialog.node}</div>}
+    </dialog>
+  );
+}
+
+/** Above everything else: what was typed below stays there. */
+export function ConfirmHost() {
+  const { confirm } = useStore();
+  const ref = useRef<HTMLDialogElement>(null);
+  const { run, busy, alert, fail } = useAction();
+  useLayoutEffect(() => {
+    if (confirm) ref.current!.showModal();
+  }, [confirm]);
+  if (!confirm) return null;
+  const end = (given: boolean) => {
+    ref.current?.close();
+    update({ confirm: null });
+    fail("");
+    confirm(given);
+  };
+  return (
+    <dialog
+      id="confirm"
+      aria-labelledby="confirmName"
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        end(false);
+      }}
+    >
+      <form
+        class="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const code = String(new FormData(e.currentTarget).get("code"));
+          void run(async () => {
+            await api("/confirm", { code });
+            end(true);
+          });
+        }}
+      >
+        <div class="dlghead">
+          <h2 id="confirmName">Confirme que c’est toi</h2>
+        </div>
+        {alert}
+        <Note>Un code est redemandé après quinze minutes, avant tout changement.</Note>
+        <CodeField autofocus />
+        <footer>
+          <span class="grow" />
+          <Btn onClick={() => end(false)}>Annuler</Btn>
+          <Btn primary submit disabled={busy}>
+            Continuer
+          </Btn>
+        </footer>
+      </form>
     </dialog>
   );
 }

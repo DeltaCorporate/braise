@@ -1,0 +1,30 @@
+# The vault. Settings are in .env (see .env.example), the guide in docs/INSTALL.md.
+services:
+  braise:
+    image: ghcr.io/deltacorporate/braise:${BRAISE_VERSION:-1}
+    build: .
+    restart: unless-stopped
+    environment:
+      BRAISE_HOSTS: ${BRAISE_HOSTS:?names and addresses used to reach this server, separated by commas}
+    ports:
+      # One address, never 0.0.0.0: a port published by Docker goes around most firewalls.
+      - "${BRAISE_BIND:?private address of this machine}:${BRAISE_PORT:-8443}:8443"
+    volumes:
+      - data:/data
+    secrets:
+      - master_key
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 150m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+
+volumes:
+  data:
+
+secrets:
+  master_key:
+    file: ${BRAISE_KEY_FILE:-./secrets/master.key}

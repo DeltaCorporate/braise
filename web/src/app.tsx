@@ -4,7 +4,7 @@ import { count } from "./format";
 import { Icon, type IconName, Logo, Mark, Sprite, Symbol } from "./icons";
 import { go, pageNames, store, useStore, type Page } from "./store";
 import { theme, toggleTheme } from "./theme";
-import { closePop, DialogHost, Message, Option, PopHost, togglePop } from "./ui";
+import { closePop, ConfirmHost, DialogHost, Message, Option, PopHost, togglePop } from "./ui";
 import { FirstCodes, FirstLaunch, FirstProject, Login } from "./views/gate";
 import { AppsPage, HomePage, JournalPage, logout, SettingsPage } from "./views/pages";
 import { ProjectPage } from "./views/project";
@@ -24,6 +24,7 @@ export function App() {
       <Sprite />
       {screen}
       <DialogHost />
+      <ConfirmHost />
       <PopHost />
       <Toast />
     </>
@@ -145,7 +146,7 @@ function Shell() {
   }, [page, env]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (store.dialog) return;
+      if (store.dialog || store.confirm) return;
       const pop = store.pop && document.getElementById("pop");
       if (pop) {
         if (e.key === "Escape") {

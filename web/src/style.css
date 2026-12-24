@@ -1812,7 +1812,7 @@ input[type="radio"]:checked {
   background: var(--ink);
   border-color: var(--ink);
 }
-#modal {
+:is(#modal, #confirm) {
   padding: 0;
   width: min(482px, calc(100% - 24px));
   max-width: none;
@@ -1825,16 +1825,16 @@ input[type="radio"]:checked {
   border-radius: 15px;
   box-shadow: var(--shadow);
 }
-#modal.wide {
+:is(#modal, #confirm).wide {
   width: min(668px, calc(100% - 24px));
 }
-#modal::backdrop {
+:is(#modal, #confirm)::backdrop {
   background: #070706a8;
 }
-#modal .form {
+:is(#modal, #confirm) .form {
   padding: 25px;
 }
-#modalName {
+:is(#modalName, #confirmName) {
   font-size: 1.42rem;
   overflow-wrap: anywhere;
 }
@@ -2060,7 +2060,7 @@ button:disabled,
     gap: 14px;
   }
   .block,
-  #modal .form {
+  :is(#modal, #confirm) .form {
     padding: 16px;
   }
   .entry {
@@ -2144,7 +2144,7 @@ input[type="checkbox"]:focus-visible {
     letter-spacing: -0.08em;
   }
 }
-#modal .field input:invalid:not(:focus):not(:placeholder-shown) {
+:is(#modal, #confirm) .field input:invalid:not(:focus):not(:placeholder-shown) {
   border-color: var(--plain);
 }
 #profile {
@@ -2153,11 +2153,11 @@ input[type="checkbox"]:focus-visible {
 #pop {
   max-height: min(576px, 82dvh);
 }
-#modal .mono {
+:is(#modal, #confirm) .mono {
   font-size: 0.875rem;
 }
 @media (max-width: 780px) {
-  #modal .mono {
+  :is(#modal, #confirm) .mono {
     font-size: 1rem;
   }
 }
