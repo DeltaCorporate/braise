@@ -1,0 +1,17 @@
+/bin/
+/data/
+node_modules/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+/test-results/
+/playwright-report/
+e2e/.tmp/
+coverage.out
+*.tsbuildinfo
+# Never commit secrets
+.env
+.env.*
+!.env.example
+*.key
+secrets/
+.DS_Store
