@@ -33,5 +33,6 @@ const (
 	WrongCode    = "wrong_code"
 	WrongPass    = "wrong_password"
 	Blocked      = "blocked"
+	Confirm      = "confirm" // the second factor is needed again
 	Forbidden    = "forbidden"
 )

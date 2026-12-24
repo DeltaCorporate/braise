@@ -194,6 +194,14 @@ export class Vault {
     await this.page.getByRole("button", { name: button }).click();
   }
 
+  /** Fifteen minutes after the last code, the page asks again before a change. */
+  async confirm(): Promise<void> {
+    const dialog = this.page.getByRole("dialog", { name: "Confirme que c’est toi" });
+    await dialog.getByLabel("Code à six chiffres").fill(await this.code());
+    await dialog.getByRole("button", { name: "Continuer" }).click();
+    await expect(dialog).toBeHidden();
+  }
+
   /** The text of the exported .env. */
   async export(): Promise<string> {
     const { page } = this;

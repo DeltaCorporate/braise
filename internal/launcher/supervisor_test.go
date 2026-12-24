@@ -415,11 +415,11 @@ func TestApplicationRefusesALiveValue(t *testing.T) {
 	b.process(1)
 	b.state(nil, v("LIMIT", "10", 3, true), v("L", "debug", 4, true))
 	b.reported(proto.Delivered, 3, 4)
-	os.WriteFile(b.s.hot.ack, []byte(`{"release":"2","refused":{"LIMIT":"10 est hors limites"}}`), 0o600)
+	os.WriteFile(b.s.hot.ack, []byte(`{"release":"2","refused":{"LIMIT":"10 est hors limites, on garde 5000"}}`), 0o600)
 	b.until("refusal", func() bool {
 		b.clock.Advance(50 * time.Millisecond)
 		return slices.ContainsFunc(b.ups, func(u proto.Up) bool {
-			return u.Kind == proto.Rejected && slices.Equal(u.Versions, []int64{3}) && u.Reason == "••• est hors limites"
+			return u.Kind == proto.Rejected && slices.Equal(u.Versions, []int64{3}) && u.Reason == "••• est hors limites, on garde •••"
 		})
 	})
 	b.reported(proto.Confirmed, 4)

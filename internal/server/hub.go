@@ -20,6 +20,11 @@ const (
 	pingEvery    = 25 * time.Second
 	writeTimeout = 10 * time.Second
 	maxReport    = 64 * 1024
+
+	// Messages of one application: a burst, then one every few seconds. Each may add a line
+	// to the audit trail, which nothing can shorten.
+	reportBurst = 200
+	reportEvery = 5 * time.Second
 )
 
 // Hub keeps the open WebSockets. It implements core.Events.
@@ -29,6 +34,12 @@ type Hub struct {
 	mu        sync.Mutex
 	launchers map[int64]*launcherConn // by application
 	pages     map[*pageConn]bool
+	quotas    map[int64]*quota // by application, across its connections
+}
+
+type quota struct {
+	left float64
+	at   time.Time
 }
 
 type launcherConn struct {
@@ -53,7 +64,26 @@ func (c closeWith) Error() string { return c.reason }
 
 // NewHub returns an empty hub.
 func NewHub(c clock.Clock) *Hub {
-	return &Hub{clock: c, launchers: map[int64]*launcherConn{}, pages: map[*pageConn]bool{}}
+	return &Hub{clock: c, launchers: map[int64]*launcherConn{}, pages: map[*pageConn]bool{}, quotas: map[int64]*quota{}}
+}
+
+// allow counts one message of an application.
+func (h *Hub) allow(app int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock.Now()
+	q := h.quotas[app]
+	if q == nil {
+		q = &quota{left: reportBurst, at: now}
+		h.quotas[app] = q
+	}
+	q.left = min(reportBurst, q.left+now.Sub(q.at).Seconds()/reportEvery.Seconds())
+	q.at = now
+	if q.left < 1 {
+		return false
+	}
+	q.left--
+	return true
 }
 
 func poke(ch chan struct{}) {
@@ -168,6 +198,10 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if !s.hub.allow(app) {
+		writeError(w, fault.New(fault.Blocked, "Trop de messages de cette application. Réessaie dans un instant."))
+		return
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return
@@ -175,7 +209,7 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(proto.OnceHeader) != "" {
 		// A one-off task shares the token of its application: it must not take its place.
 		defer conn.CloseNow()
-		state, _, err := s.core.StateFor(app, r.Header.Get(proto.EtagHeader))
+		state, _, err := s.core.StateFor(app, token, r.Header.Get(proto.EtagHeader))
 		if err != nil {
 			slog.Error("launcher state", "app", app, "error", err)
 			return
@@ -232,6 +266,10 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 				cancel(closeWith{websocket.StatusPolicyViolation, "unreadable report"})
 				return
 			}
+			if !s.hub.allow(app) {
+				cancel(closeWith{websocket.StatusPolicyViolation, "too many reports"})
+				return
+			}
 			if err := s.core.Report(app, up); err != nil {
 				slog.Error("launcher report", "app", app, "error", err)
 			}
@@ -240,7 +278,11 @@ func (s *Server) launcherSocket(w http.ResponseWriter, r *http.Request) {
 
 	etag, first := r.Header.Get(proto.EtagHeader), true
 	for {
-		state, next, err := s.core.StateFor(app, etag)
+		state, next, err := s.core.StateFor(app, token, etag)
+		if fault.Is(err, proto.TokenRevoked) {
+			cancel(closeWith{proto.CloseRevoked, "revoked"})
+			return
+		}
 		if err != nil {
 			slog.Error("launcher state", "app", app, "error", err)
 			return

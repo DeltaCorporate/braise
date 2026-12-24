@@ -240,13 +240,19 @@ func Restore(backup, path string, v *vault.Vault) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); err == nil {
-		if err := os.Rename(path, path+".before-restore"); err != nil {
+	// The journal goes with its database: after a crash it holds the last changes. Nothing is
+	// opened here, the old database may be the damaged one.
+	old := path + ".before-restore"
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Remove(old + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	os.Remove(path + "-wal")
-	os.Remove(path + "-shm")
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Rename(path+suffix, old+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	return os.Rename(tmp, path)
 }
 

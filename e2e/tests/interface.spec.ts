@@ -27,6 +27,25 @@ test("reading a value takes a fresh code, and does not last", async ({ page, vau
   await expect(page.locator(".event", { hasText: "Lecture" })).toContainText("LOG_LEVEL");
 });
 
+test("a change needs a code when the last one is old", async ({ page, vault }) => {
+  await vault.advance(16 * 60_000);
+  await vault.edit("LOG_LEVEL", "debug", "Enregistrer");
+  const dialog = page.getByRole("dialog", { name: "Confirme que c’est toi" });
+  await expect(dialog.getByLabel("Code à six chiffres")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("alert")).toHaveText("Rien n’a changé : le code n’a pas été saisi.");
+  await expect(page.getByLabel("Nouvelle valeur")).toHaveValue("debug");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await dialog.getByLabel("Code à six chiffres").fill("000000");
+  await dialog.getByRole("button", { name: "Continuer" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Code incorrect. Saisis les six chiffres.");
+  if (process.env.LOOK) await page.screenshot({ path: "../e2e/.tmp/look/confirmer.png" });
+  await vault.confirm();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(await vault.export()).toContain("LOG_LEVEL=debug");
+});
+
 test("an older version comes back", async ({ page, vault }) => {
   await vault.edit("LOG_LEVEL", "debug", "Enregistrer");
   await expect(page.locator("#toast")).toContainText("Aucune application");

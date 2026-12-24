@@ -49,6 +49,7 @@ test("the server goes away and comes back", async ({ page, vault }) => {
     await expect(page.getByText("Connexion au serveur perdue")).toBeHidden({ timeout: 15_000 });
     await expect(vault.state("PORT_MODE")).toContainText("Appliquée");
     await vault.edit("LOG_LEVEL", "debug", "Enregistrer");
+    await vault.confirm();
     await expect.poll(async () => (await again.sees("LOG_LEVEL")).live).toBe("debug");
   });
 });

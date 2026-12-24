@@ -413,7 +413,11 @@ func (s *supervisor) checkAnswer() {
 					continue // it refuses a value it already had: nothing to go back to
 				}
 			}
-			reason = strings.TrimSpace(scrub(reason, []item{*v}, s.current))
+			known := [][]item{s.current}
+			if s.trial != nil {
+				known = append(known, s.trial.from)
+			}
+			reason = strings.TrimSpace(scrub(reason, known...))
 			if reason == "" {
 				reason = "Refusée par l’application."
 			}

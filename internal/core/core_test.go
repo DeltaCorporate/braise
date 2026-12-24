@@ -37,6 +37,7 @@ type fixture struct {
 	clock  *clock.Fake
 	events *events
 	env    int64
+	tokens map[int64]string
 }
 
 var start = time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC)
@@ -48,7 +49,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, clock: clock.NewFake(start), events: &events{connected: map[int64]bool{}}}
+	f := &fixture{t: t, clock: clock.NewFake(start), events: &events{connected: map[int64]bool{}}, tokens: map[int64]string{}}
 	f.Service = New(db, f.clock, f.events)
 	t.Cleanup(func() { f.Close(); db.Close() })
 	_, f.env, err = f.CreateProject("me", "Atlas")
@@ -76,15 +77,16 @@ func set(name, value string, hot bool) Change { return Change{Name: name, Value:
 
 func (f *fixture) app(name string) int64 {
 	f.t.Helper()
-	id, _, err := f.AddApp("me", f.env, name)
+	id, token, err := f.AddApp("me", f.env, name)
 	f.ok(err)
 	f.events.connected[id] = true
+	f.tokens[id] = token
 	return id
 }
 
 func (f *fixture) state(app int64) *proto.State {
 	f.t.Helper()
-	s, _, err := f.StateFor(app, "")
+	s, _, err := f.StateFor(app, f.tokens[app], "")
 	f.ok(err)
 	return s
 }
@@ -402,6 +404,7 @@ func TestTokens(t *testing.T) {
 	f := setup(t)
 	id, token, err := f.AddApp("me", f.env, "api")
 	f.ok(err)
+	f.tokens[id] = token
 	app, env, err := f.Authenticate(token)
 	if err != nil || app != id || env != f.env {
 		t.Fatal(app, env, err)
@@ -539,6 +542,7 @@ func TestDeleteProject(t *testing.T) {
 	f := setup(t)
 	id, token, err := f.AddApp("me", f.env, "api")
 	f.ok(err)
+	f.tokens[id] = token
 	f.ok(f.Apply("me", f.env, []Change{set("A", "1", true), set("B", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
 	f.boot(id)
 	o, err := f.Overview()
@@ -559,13 +563,25 @@ func TestDeleteProject(t *testing.T) {
 func TestEtag(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	_, etag, err := f.StateFor(app, "")
+	_, etag, err := f.StateFor(app, f.tokens[app], "")
 	f.ok(err)
-	if s, _, _ := f.StateFor(app, etag); s != nil {
+	if s, _, _ := f.StateFor(app, f.tokens[app], etag); s != nil {
 		t.Fatal("nothing new to send")
 	}
 	f.ok(f.Apply("me", f.env, []Change{set("A", "1", true)}, When{}))
-	if s, _, _ := f.StateFor(app, etag); s == nil {
+	if s, _, _ := f.StateFor(app, f.tokens[app], etag); s == nil {
 		t.Fatal("a change must be sent")
+	}
+}
+
+func TestARevokedTokenReadsNothing(t *testing.T) {
+	f := setup(t)
+	app := f.app("api")
+	f.ok(f.RevokeToken("me", app))
+	f.ok(f.Apply("me", f.env, []Change{set("A", "new-fake-secret", true)}, When{}))
+	s, _, err := f.StateFor(app, f.tokens[app], "")
+	f.want(err, proto.TokenRevoked)
+	if s != nil {
+		t.Fatal("a value was read")
 	}
 }

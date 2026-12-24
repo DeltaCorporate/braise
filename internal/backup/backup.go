@@ -21,7 +21,9 @@ import (
 
 const (
 	metaKey = "backup"
-	keep    = 14
+	keep    = 14 // automatic ones
+	keepNow = 5  // made by hand: they never push an automatic one out
+	byHand  = "-manual"
 )
 
 // Service runs the backups.
@@ -103,7 +105,7 @@ func (s *Service) arm() error {
 	}
 	now := s.clock.Now()
 	s.timer = s.clock.AfterFunc(next(now, settings.Time, zone).Sub(now), func() {
-		if name, err := s.Run(); err != nil {
+		if name, err := s.run(""); err != nil {
 			slog.Error("automatic backup failed", "error", err)
 		} else {
 			slog.Info("automatic backup done", "file", name)
@@ -124,9 +126,12 @@ func (s *Service) Close() {
 	}
 }
 
-// Run makes a backup now, checks it, and removes the oldest ones.
-func (s *Service) Run() (string, error) {
-	name := brand.Slug + "-" + s.clock.Now().UTC().Format("20060102-150405") + ".db"
+// Now makes a backup by hand.
+func (s *Service) Now() (string, error) { return s.run(byHand) }
+
+// run makes a backup, checks it, and removes the oldest ones of its kind.
+func (s *Service) run(kind string) (string, error) {
+	name := brand.Slug + "-" + s.clock.Now().UTC().Format("20060102-150405") + kind + ".db"
 	if err := s.db.Backup(context.Background(), filepath.Join(s.dir, name)); err != nil {
 		return "", err
 	}
@@ -134,7 +139,13 @@ func (s *Service) Run() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, f := range files[min(keep, len(files)):] {
+	manual := func(name string) bool { return strings.HasSuffix(name, byHand+".db") }
+	files = slices.DeleteFunc(files, func(f server.BackupFile) bool { return manual(f.Name) != (kind == byHand) })
+	limit := keep
+	if kind == byHand {
+		limit = keepNow
+	}
+	for _, f := range files[min(limit, len(files)):] {
 		if err := os.Remove(filepath.Join(s.dir, f.Name)); err != nil {
 			return "", err
 		}
@@ -150,7 +161,7 @@ func (s *Service) List() ([]server.BackupFile, error) {
 	}
 	out := []server.BackupFile{}
 	for _, e := range entries {
-		stamp, ok := strings.CutPrefix(strings.TrimSuffix(e.Name(), ".db"), brand.Slug+"-")
+		stamp, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".db"), byHand), brand.Slug+"-")
 		at, err := time.Parse("20060102-150405", stamp)
 		if !ok || err != nil || !strings.HasSuffix(e.Name(), ".db") {
 			continue

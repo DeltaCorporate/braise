@@ -55,6 +55,8 @@ C'est la règle de la RFC 6238 : un code vu par-dessus l'épaule ne vaut plus ri
 
 Un jeton donne toutes les valeurs d'un environnement. Sans ce contrôle, une session volée contournerait le code demandé pour afficher ou exporter.
 
+Changer une variable revient au même : `NODE_OPTIONS`, par exemple, fait exécuter du code à l'application. Tout changement demande donc un code saisi depuis moins de quinze minutes. Se connecter compte. Prix : un code de temps en temps ; la page le demande par-dessus la fenêtre ouverte, puis reprend. Révoquer un jeton et se déconnecter n'attendent jamais.
+
 ## 13. Un jeton par processus
 
 Deux lanceurs avec le même jeton rendraient l'état affiché faux. Le second est refusé avec un message clair. Prix : deux répliques demandent deux applications dans l'interface.
@@ -89,3 +91,11 @@ L'option de compilation `testclock` lit l'heure dans un fichier. Elle n'existe p
 ## 20. Dépendances
 
 Serveur et lanceur : `modernc.org/sqlite` (base), `golang.org/x/crypto` (chiffrement, Argon2id), `golang.org/x/sys`, `github.com/coder/websocket`, `rsc.io/qr`. Interface : `preact`. Le reste ne sert qu'à construire et à tester. Le module Node et l'exemple Python n'en ont aucune.
+
+## 21. Bloquer celui qui essaie, pas le propriétaire
+
+Les essais sont comptés avant la vérification, par adresse (par réseau /64 en IPv6) ou par session ouverte. La seule limite commune porte sur les codes à la connexion : il faut déjà connaître le mot de passe pour l'atteindre. Prix : un attaquant qui possède beaucoup d'adresses IPv4 a droit à plus de mots de passe, toujours suivis du code TOTP.
+
+## 22. La raison d'un refus vient de l'application
+
+Elle est utile (« au moins 100 attendu »), donc gardée. Le lanceur y masque les valeurs connues, leurs formes échappées et les identifiants contenus dans une adresse. Ce masquage ne peut pas être parfait : une application ne doit pas écrire une valeur dans ses erreurs.
