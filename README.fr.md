@@ -30,6 +30,15 @@ Changer une variable demande souvent de modifier un `.env` sur un serveur, ou un
 
 ## Comment ça marche
 
+```mermaid
+flowchart TB
+  you([Toi]) -->|change une valeur| vault[(Braise)]
+  vault -->|WebSocket, par ton proxy HTTPS| run
+  subgraph container [Conteneur de ton application]
+    run[braise run] -->|variables, redémarrages| app[ta commande]
+  end
+```
+
 `braise` est un petit programme copié dans l'image de ton application. Ce n'est pas un conteneur de plus. Il lit les variables, lance ta commande, puis reste connecté au coffre pour recevoir les changements.
 
 Un programme ne voit jamais changer ses variables d'environnement. Pour un changement **à chaud**, l'application relit un petit fichier en mémoire : il existe des [exemples](examples) pour Node et Python. Le reste passe par un redémarrage du processus, sans recréer le conteneur.
