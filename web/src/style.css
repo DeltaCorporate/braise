@@ -2238,3 +2238,33 @@ input[type="checkbox"]:focus-visible {
   gap: 8px;
   font-size: 0.84375rem;
 }
+.field select {
+  width: 100%;
+  height: 42px;
+}
+.level {
+  display: block;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: -5px 0 5px;
+  color: var(--muted);
+  font-size: 0.77rem;
+}
+.level.own {
+  color: var(--plain);
+  font-weight: 560;
+}
+.dense .level {
+  margin: -7px 0 1px;
+}
+@media (max-width: 780px) {
+  td:nth-child(2) {
+    flex-wrap: wrap;
+  }
+  .level {
+    flex: 0 0 100%;
+    margin: 0 0 3px;
+    white-space: normal;
+  }
+}

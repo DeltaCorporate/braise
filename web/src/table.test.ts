@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { everything, follow, select } from "./table";
-import type { Environment, State, Variable } from "./types";
+import { everything, follow, plans, select } from "./table";
+import type { App, Environment, State, Variable } from "./types";
 
-const v = (name: string, state: State, hot = true, changedAt = 0, more: Partial<Variable> = {}): Variable => ({ id: 1, name, state, hot, changedAt, description: "", hasValue: true, apps: [], ...more });
+const v = (name: string, state: State, hot = true, changedAt = 0, more: Partial<Variable> = {}): Variable => ({ id: 1, app: 0, name, state, hot, changedAt, description: "", hasValue: true, apps: [], ...more });
 const env = (...variables: Variable[]): Environment => ({ id: 1, name: "Production", projectId: 1, project: "Atlas", variables, apps: [] });
 const names = (list: Variable[]) => list.map((x) => x.name);
 
@@ -17,7 +17,7 @@ it("filters and sorts", () => {
 });
 
 it("announces a change once every application answered", () => {
-  const awaited = new Set(["A", "B"]);
+  const awaited = new Set(["0/A", "0/B"]);
   expect(follow(awaited, undefined, env(v("A", "applied"), v("B", "working")))).toBeNull();
   const done = follow(awaited, undefined, env(v("A", "applied"), v("B", "refused")))!;
   expect(names(done.applied)).toEqual(["A"]);
@@ -32,7 +32,7 @@ it("follows a planned restart it did not ask for", () => {
   expect(follow(awaited, waiting, working)).toBeNull();
   const done = follow(awaited, working, env(v("A", "applied", false)))!;
   expect(names(done.applied)).toEqual(["A"]);
-  expect(done.removed).toEqual(["OLD"]);
+  expect(done.removed).toEqual(["0/OLD"]);
 });
 
 it("does not mistake a cancelled restart for an applied one", () => {
@@ -40,10 +40,25 @@ it("does not mistake a cancelled restart for an applied one", () => {
 });
 
 it("gives the application a moment to confirm a live value", () => {
-  const awaited = new Set(["A"]);
+  const awaited = new Set(["0/A"]);
   const delivered = env(v("A", "delivered"), v("B", "applied"));
   expect(follow(awaited, undefined, delivered)).toBeNull();
-  awaited.add("B"); // does not wait for A
+  awaited.add("0/B"); // does not wait for A
   expect(names(follow(awaited, undefined, delivered)!.applied)).toEqual(["B"]);
   expect(names(follow(awaited, undefined, delivered, false)!.delivered)).toEqual(["A"]);
+});
+
+it("keeps the two levels apart", () => {
+  const list = [v("A", "applied", true, 0, { app: 0 }), v("A", "working", true, 0, { app: 7, appName: "api" })];
+  expect(select(list, { ...everything, app: 7 }).map((x) => x.app)).toEqual([7]);
+  expect(select(list, { ...everything, app: 0 }).map((x) => x.app)).toEqual([0]);
+  const done = follow(new Set(["0/A"]), undefined, env(...list))!;
+  expect(done.applied.map((x) => x.app)).toEqual([0]);
+  expect(follow(new Set(["7/A"]), undefined, env(...list))).toBeNull();
+});
+
+it("lists the restarts of both levels, the next one first", () => {
+  const app = { id: 7, name: "api", planAt: 10, pending: 2 } as App;
+  const idle = { id: 8, name: "web", pending: 0 } as App;
+  expect(plans({ planAt: 20, pending: 1, apps: [app, idle] }).map((p) => [p.app, p.at, p.count])).toEqual([[7, 10, 2], [0, 20, 1]]);
 });

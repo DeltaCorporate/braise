@@ -270,12 +270,13 @@ type variable struct {
 	active, pending sql.NullInt64
 }
 
-// Apply saves changes. Live ones start at once, the others with the planned restart.
-func (s *Service) Apply(actor string, env int64, changes []Change, when When) error {
-	return s.apply(actor, env, changes, when, "Modification")
+// Apply saves changes to the variables of one application, or to the globals when app is 0. Live
+// ones start at once, the others with the planned restart of that level.
+func (s *Service) Apply(actor string, env, app int64, changes []Change, when When) error {
+	return s.apply(actor, env, app, changes, when, "Modification")
 }
 
-func (s *Service) apply(actor string, env int64, changes []Change, when When, action string) error {
+func (s *Service) apply(actor string, env, app int64, changes []Change, when When, action string) error {
 	if len(changes) == 0 {
 		return fault.New(fault.Invalid, "Aucun changement à enregistrer.")
 	}
@@ -293,15 +294,13 @@ func (s *Service) apply(actor string, env int64, changes []Change, when When, ac
 		return err
 	}
 	err := s.db.Tx(func(tx *sql.Tx) error {
-		var planAt sql.NullInt64
-		if err := tx.QueryRow("SELECT plan_at FROM environments WHERE id = ?", env).Scan(&planAt); errors.Is(err, sql.ErrNoRows) {
-			return errNoEnv
-		} else if err != nil {
+		l, err := s.level(tx, env, app)
+		if err != nil {
 			return err
 		}
 		var live, planned []string
 		for _, c := range changes {
-			outcome, err := s.change(tx, actor, env, c)
+			outcome, err := s.change(tx, actor, l, c)
 			if err != nil {
 				return err
 			}
@@ -319,37 +318,37 @@ func (s *Service) apply(actor string, env int64, changes []Change, when When, ac
 		if count+len(planned) > maxVariables {
 			return fault.New(fault.Invalid, "Trop de variables dans cet environnement.")
 		}
-		if err := s.auditNames(tx, env, actor, action, live, ""); err != nil {
+		if err := s.auditNames(tx, env, actor, action, l.tags(live), ""); err != nil {
 			return err
 		}
 		if len(planned) > 0 {
-			switch {
-			case when.Now:
-				if err := s.auditNames(tx, env, actor, action, planned, ""); err != nil {
-					return err
-				}
-				if err := s.promote(tx, env); err != nil {
-					return err
-				}
-			case when.At != 0 || planAt.Valid:
-				if when.At != 0 {
-					planAt.Int64 = when.At
-					if _, err := tx.Exec("UPDATE environments SET plan_at = ? WHERE id = ?", when.At, env); err != nil {
-						return err
-					}
-				}
-				if err := s.auditNames(tx, env, actor, "Planification", planned, ""); err != nil {
-					return err
-				}
-			default:
-				return errNoWhen
+			if err := s.settle(tx, actor, l, action, planned, when); err != nil {
+				return err
 			}
-		} else if err := s.dropEmptyPlan(tx, env); err != nil {
+		} else if err := s.dropEmptyPlan(tx, l); err != nil {
 			return err
 		}
 		return s.bump(tx, env)
 	})
 	return s.finish(env, err)
+}
+
+// settle decides when the changes that just became pending apply.
+func (s *Service) settle(tx *sql.Tx, actor string, l level, action string, names []string, when When) error {
+	switch {
+	case when.Now:
+		if err := s.auditNames(tx, l.env, actor, action, l.tags(names), ""); err != nil {
+			return err
+		}
+		return s.promote(tx, l)
+	case when.At == 0 && !l.planAt.Valid:
+		return errNoWhen
+	case when.At != 0:
+		if err := l.setPlan(tx, when.At); err != nil {
+			return err
+		}
+	}
+	return s.auditNames(tx, l.env, actor, "Planification", l.tags(names), "")
 }
 
 func (s *Service) finish(env int64, err error) error {
@@ -367,9 +366,12 @@ func (s *Service) bump(tx *sql.Tx, env int64) error {
 }
 
 // dropEmptyPlan forgets a restart that has nothing left to apply.
-func (s *Service) dropEmptyPlan(tx *sql.Tx, env int64) error {
-	_, err := tx.Exec("UPDATE environments SET plan_at = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM variables WHERE env_id = ? AND pending_version IS NOT NULL)", env, env)
-	return err
+func (s *Service) dropEmptyPlan(tx *sql.Tx, l level) error {
+	left, err := exists(tx, "SELECT 1 FROM variables WHERE env_id = ? AND app_id IS ? AND pending_version IS NOT NULL", l.env, l.owner())
+	if err != nil || left {
+		return err
+	}
+	return l.setPlan(tx, nil)
 }
 
 type outcome int
@@ -380,21 +382,21 @@ const (
 	changedLater
 )
 
-func (s *Service) load(tx *sql.Tx, env int64, name string) (variable, error) {
+func (s *Service) load(tx *sql.Tx, l level, name string) (variable, error) {
 	var v variable
-	err := tx.QueryRow("SELECT id, hot, active_version, pending_version FROM variables WHERE env_id = ? AND name = ?", env, name).
+	err := tx.QueryRow("SELECT id, hot, active_version, pending_version FROM variables WHERE env_id = ? AND app_id IS ? AND name = ?", l.env, l.owner(), name).
 		Scan(&v.id, &v.hot, &v.active, &v.pending)
 	return v, err
 }
 
-func (s *Service) change(tx *sql.Tx, actor string, env int64, c Change) (outcome, error) {
+func (s *Service) change(tx *sql.Tx, actor string, l level, c Change) (outcome, error) {
 	now := s.now()
-	v, err := s.load(tx, env, c.Name)
+	v, err := s.load(tx, l, c.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		if c.Delete {
 			return 0, errNoVariable
 		}
-		res, err := tx.Exec("INSERT INTO variables (env_id, name, hot, changed_at) VALUES (?, ?, ?, ?)", env, c.Name, c.Hot, now)
+		res, err := tx.Exec("INSERT INTO variables (env_id, app_id, name, hot, changed_at) VALUES (?, ?, ?, ?, ?)", l.env, l.owner(), c.Name, c.Hot, now)
 		if err != nil {
 			return 0, err
 		}
@@ -411,6 +413,13 @@ func (s *Service) change(tx *sql.Tx, actor string, env int64, c Change) (outcome
 	current, present, err := s.value(tx, v.id, v.active)
 	if err != nil {
 		return 0, err
+	}
+	if c.Delete && l.app != 0 {
+		// The global value of the same name takes over: it applies the way it always does.
+		err := tx.QueryRow("SELECT v.hot FROM variables v JOIN versions a ON a.id = v.active_version WHERE v.env_id = ? AND v.app_id IS NULL AND v.name = ? AND a.value IS NOT NULL", l.env, c.Name).Scan(&c.Hot)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
 	}
 	if c.Value == nil && !c.Delete {
 		if !present {
@@ -487,6 +496,9 @@ func (s *Service) activate(tx *sql.Tx, variableID, version int64, hot bool) erro
 		// Old values are still secrets: keep a short history only.
 		{`DELETE FROM versions WHERE variable_id = ?1 AND id NOT IN (SELECT id FROM versions WHERE variable_id = ?1 ORDER BY id DESC LIMIT ?2)
 		  AND id NOT IN (SELECT previous FROM versions WHERE id = ?3 AND previous IS NOT NULL) AND id <> ?3`, []any{variableID, keptVersions, version}},
+		// A moved value has arrived: its application now takes it from here, unless it changed there.
+		{`DELETE FROM variables WHERE id = (SELECT moved_from FROM versions WHERE id = ?1) AND pending_version IS NULL
+		  AND (SELECT coalesce(wire, id) FROM versions WHERE id = variables.active_version) = (SELECT wire FROM versions WHERE id = ?1)`, []any{version}},
 	} {
 		if _, err := tx.Exec(step.query, step.args...); err != nil {
 			return err
@@ -496,8 +508,8 @@ func (s *Service) activate(tx *sql.Tx, variableID, version int64, hot bool) erro
 }
 
 // promote activates everything that was waiting for the restart.
-func (s *Service) promote(tx *sql.Tx, env int64) error {
-	rows, err := tx.Query("SELECT id, pending_version FROM variables WHERE env_id = ? AND pending_version IS NOT NULL", env)
+func (s *Service) promote(tx *sql.Tx, l level) error {
+	rows, err := tx.Query("SELECT id, pending_version FROM variables WHERE env_id = ? AND app_id IS ? AND pending_version IS NOT NULL", l.env, l.owner())
 	if err != nil {
 		return err
 	}
@@ -519,12 +531,11 @@ func (s *Service) promote(tx *sql.Tx, env int64) error {
 			return err
 		}
 	}
-	_, err = tx.Exec("UPDATE environments SET plan_at = NULL WHERE id = ?", env)
-	return err
+	return l.setPlan(tx, nil)
 }
 
-// MovePlan changes the time of the planned restart, or starts it now.
-func (s *Service) MovePlan(actor string, env int64, when When) error {
+// MovePlan changes the time of the planned restart of a level, or starts it now.
+func (s *Service) MovePlan(actor string, env, app int64, when When) error {
 	if err := when.check(s.now()); err != nil {
 		return err
 	}
@@ -532,26 +543,26 @@ func (s *Service) MovePlan(actor string, env int64, when When) error {
 		return errNoWhen
 	}
 	err := s.db.Tx(func(tx *sql.Tx) error {
-		planned, err := exists(tx, "SELECT 1 FROM environments WHERE id = ? AND plan_at IS NOT NULL", env)
+		l, err := s.level(tx, env, app)
 		if err != nil {
 			return err
 		}
-		if !planned {
+		if !l.planAt.Valid {
 			return errNoPlan
 		}
 		if when.Now {
-			if err := s.audit(tx, env, actor, "Redémarrage", "Maintenant", ""); err != nil {
+			if err := s.audit(tx, env, actor, "Redémarrage", l.tag("Maintenant"), ""); err != nil {
 				return err
 			}
-			if err := s.promote(tx, env); err != nil {
+			if err := s.promote(tx, l); err != nil {
 				return err
 			}
 			return s.bump(tx, env)
 		}
-		if _, err := tx.Exec("UPDATE environments SET plan_at = ? WHERE id = ?", when.At, env); err != nil {
+		if err := l.setPlan(tx, when.At); err != nil {
 			return err
 		}
-		if err := s.audit(tx, env, actor, "Report", "Redémarrage", ""); err != nil {
+		if err := s.audit(tx, env, actor, "Report", l.tag("Redémarrage"), ""); err != nil {
 			return err
 		}
 		return s.bump(tx, env)
@@ -559,10 +570,14 @@ func (s *Service) MovePlan(actor string, env int64, when When) error {
 	return s.finish(env, err)
 }
 
-// CancelPlan drops the planned restart and the changes that were waiting for it.
-func (s *Service) CancelPlan(actor string, env int64) error {
+// CancelPlan drops the planned restart of a level and the changes that were waiting for it.
+func (s *Service) CancelPlan(actor string, env, app int64) error {
 	err := s.db.Tx(func(tx *sql.Tx) error {
-		rows, err := tx.Query("SELECT name FROM variables WHERE env_id = ? AND pending_version IS NOT NULL ORDER BY name", env)
+		l, err := s.level(tx, env, app)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query("SELECT name FROM variables WHERE env_id = ? AND app_id IS ? AND pending_version IS NOT NULL ORDER BY name", env, l.owner())
 		if err != nil {
 			return err
 		}
@@ -574,15 +589,17 @@ func (s *Service) CancelPlan(actor string, env int64) error {
 			return errNoPlan
 		}
 		for _, q := range []string{
-			"UPDATE versions SET status = 'cancelled' WHERE id IN (SELECT pending_version FROM variables WHERE env_id = ?)",
-			"UPDATE variables SET pending_version = NULL WHERE env_id = ?",
-			"UPDATE environments SET plan_at = NULL WHERE id = ?",
+			"UPDATE versions SET status = 'cancelled' WHERE id IN (SELECT pending_version FROM variables WHERE env_id = ? AND app_id IS ?)",
+			"UPDATE variables SET pending_version = NULL WHERE env_id = ? AND app_id IS ?",
 		} {
-			if _, err := tx.Exec(q, env); err != nil {
+			if _, err := tx.Exec(q, env, l.owner()); err != nil {
 				return err
 			}
 		}
-		if err := s.auditNames(tx, env, actor, "Annulation", names, ""); err != nil {
+		if err := l.setPlan(tx, nil); err != nil {
+			return err
+		}
+		if err := s.auditNames(tx, env, actor, "Annulation", l.tags(names), ""); err != nil {
 			return err
 		}
 		return s.bump(tx, env)
@@ -593,8 +610,10 @@ func (s *Service) CancelPlan(actor string, env int64) error {
 // Resume applies the restarts whose time passed while the server was down, and arms the next one.
 func (s *Service) Resume() error { return s.runDue() }
 
+// runDue runs every restart whose time has come. Those of one environment go together, so that
+// an application concerned twice restarts once.
 func (s *Service) runDue() error {
-	rows, err := s.db.Query("SELECT id FROM environments WHERE plan_at <= ?", s.now())
+	rows, err := s.db.Query("SELECT id FROM environments WHERE plan_at <= ?1 UNION SELECT env_id FROM apps WHERE plan_at <= ?1", s.now())
 	if err != nil {
 		return err
 	}
@@ -603,7 +622,17 @@ func (s *Service) runDue() error {
 		return err
 	}
 	for _, env := range due {
-		err := s.db.Tx(func(tx *sql.Tx) error { return s.promoteDue(tx, env, 0) })
+		err := s.db.Tx(func(tx *sql.Tx) error {
+			rows, err := tx.Query("SELECT 0 UNION ALL SELECT id FROM apps WHERE env_id = ? AND plan_at IS NOT NULL", env)
+			if err != nil {
+				return err
+			}
+			apps, err := column[int64](rows)
+			if err != nil {
+				return err
+			}
+			return s.promoteDue(tx, env, apps, 0)
+		})
 		if err != nil {
 			return err
 		}
@@ -613,17 +642,22 @@ func (s *Service) runDue() error {
 	return nil
 }
 
-// promoteDue runs the plan when its time is reached, give or take the tolerance.
-func (s *Service) promoteDue(tx *sql.Tx, env int64, tolerance time.Duration) error {
-	due, err := exists(tx, "SELECT 1 FROM environments WHERE id = ? AND plan_at <= ?", env, s.now()+tolerance.Milliseconds())
-	if err != nil || !due {
-		return err
-	}
-	if err := s.audit(tx, env, brand.Name, "Redémarrage", "Heure prévue", ""); err != nil {
-		return err
-	}
-	if err := s.promote(tx, env); err != nil {
-		return err
+// promoteDue runs the plans of these levels whose time is reached, give or take the tolerance.
+func (s *Service) promoteDue(tx *sql.Tx, env int64, apps []int64, tolerance time.Duration) error {
+	for _, app := range apps {
+		l, err := s.level(tx, env, app)
+		if err != nil {
+			return err
+		}
+		if !l.planAt.Valid || l.planAt.Int64 > s.now()+tolerance.Milliseconds() {
+			continue
+		}
+		if err := s.audit(tx, env, brand.Name, "Redémarrage", l.tag("Heure prévue"), ""); err != nil {
+			return err
+		}
+		if err := s.promote(tx, l); err != nil {
+			return err
+		}
 	}
 	return s.bump(tx, env)
 }
@@ -637,7 +671,7 @@ func (s *Service) reschedule() {
 		s.timer = nil
 	}
 	var next sql.NullInt64
-	if err := s.db.QueryRow("SELECT min(plan_at) FROM environments").Scan(&next); err != nil {
+	if err := s.db.QueryRow("SELECT min(plan_at) FROM (SELECT plan_at FROM environments UNION ALL SELECT plan_at FROM apps)").Scan(&next); err != nil {
 		slog.Error("cannot read the next restart", "error", err)
 		return
 	}

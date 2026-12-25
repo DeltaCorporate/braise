@@ -108,6 +108,15 @@ secrets:
 
 The user of the container must be able to read the token file. Once started, the application is shown as « Connectée ». The variables of the vault win over those of the container: remove the old `.env` once you have checked the import. Variables read while the image is built, like those of a front end, do not go through Braise.
 
+### Variables for all, or for one application
+
+A variable is **global** (« Globale »): every application of the environment receives it. Or it **belongs to one application**, and the others learn neither its value nor its name. Choose when you create it, or in « Ranger les variables pour » when you import a `.env`. The menu of a line moves a variable from one level to the other.
+
+- With the same name at both levels, the application receives its own.
+- A change to its own variables restarts this application only, at a time of its own.
+- « Rendre globale » gives the value to all the applications. After « Réserver », those that had it may still remember it: change the value if it is a secret.
+- « Retirer » an application erases its own variables too.
+
 ### Live changes
 
 A program never sees its environment variables change. For a live change, the application must read a small file kept in memory:

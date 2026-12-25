@@ -26,6 +26,7 @@ Changer une variable demande souvent de modifier un `.env` sur un serveur, ou un
 - **Une mauvaise valeur s'annule seule.** Si l'application la refuse ou ne revient pas, la précédente est rétablie.
 - **Le coffre peut tomber.** Les applications continuent, et peuvent démarrer avec une copie locale chiffrée.
 - **Léger.** Environ 13 Mo de mémoire pour le serveur et 10 Mo par application ([mesures](docs/MEASURES.md)).
+- **Commune ou réservée.** Une variable est globale, ou propre à une application : le site ne reçoit jamais les secrets de l'API.
 - **Prudent.** Valeurs chiffrées, TOTP, un jeton en lecture seule par application, un journal sans aucune valeur ([modèle de menaces](docs/SECURITY.md)).
 
 ## Comment ça marche

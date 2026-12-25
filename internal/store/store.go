@@ -20,8 +20,11 @@ import (
 //go:embed schema.sql
 var schema string
 
-// migrations run in order; the position is the schema version.
-var migrations = []string{schema}
+//go:embed 002_app_variables.sql
+var appVariables string
+
+// migrations run in order; the position is the schema version. Never edit a published one.
+var migrations = []string{schema, appVariables}
 
 // ErrWrongKey means the master key is not the one that sealed this database.
 var ErrWrongKey = errors.New("this master key does not match the database")
@@ -68,35 +71,75 @@ func Open(path string, v *vault.Vault) (*DB, error) {
 	return db, nil
 }
 
-func (db *DB) prepare() error {
-	return db.Tx(func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-			return fmt.Errorf("database: %w", err)
+// prepare migrates with foreign keys off, as SQLite asks for when a table is rebuilt, and checks
+// them before anything is written for good.
+func (db *DB) prepare() (err error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer func() {
+		if _, e := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err == nil {
+			err = e
 		}
-		if version > len(migrations) {
-			return fmt.Errorf("database: made by a newer release (schema %d, this one knows %d)", version, len(migrations))
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer tx.Rollback()
+	if err := db.migrate(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (db *DB) migrate(tx *sql.Tx) error {
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("database: made by a newer release (schema %d, this one knows %d)", version, len(migrations))
+	}
+	// Before touching anything: a wrong key must leave the file as it is.
+	if version > 0 {
+		if id, err := Meta(tx, "key_id"); err != nil {
+			return err
+		} else if id != nil && !bytes.Equal(id, db.Vault.ID()) {
+			return ErrWrongKey
 		}
-		for i := version; i < len(migrations); i++ {
-			if _, err := tx.Exec(migrations[i]); err != nil {
-				return fmt.Errorf("database migration %d: %w", i+1, err)
-			}
-			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
-				return err
-			}
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			return fmt.Errorf("database migration %d: %w", i+1, err)
 		}
-		id, err := Meta(tx, "key_id")
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			return err
+		}
+	}
+	if version < len(migrations) {
+		rows, err := tx.Query("PRAGMA foreign_key_check")
 		if err != nil {
 			return err
 		}
-		if id == nil {
-			return SetMeta(tx, "key_id", db.Vault.ID())
+		broken := rows.Next()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
 		}
-		if !bytes.Equal(id, db.Vault.ID()) {
-			return ErrWrongKey
+		if broken {
+			return errors.New("database migration: broken links between tables, nothing was changed")
 		}
-		return nil
-	})
+	}
+	if id, err := Meta(tx, "key_id"); err != nil || id != nil {
+		return err
+	}
+	return SetMeta(tx, "key_id", db.Vault.ID())
 }
 
 // Tx runs f in one write transaction.

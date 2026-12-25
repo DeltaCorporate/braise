@@ -3,10 +3,10 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ago, count, planLabel } from "../format";
 import { Icon } from "../icons";
 import { api, closeDialog, copy, go, openDialog, refresh, store, useStore } from "../store";
-import { everything, filtered, select, states, type Order, type View } from "../table";
+import { everything, filtered, keyOf, labelOf, planAt, plans, select, states, type Order, type View } from "../table";
 import type { Variable } from "../types";
 import { Btn, CodeField, Field, Form, Kind, Message, Note, Option, StateButton, stateIcons, stateNames, togglePop, useNow } from "../ui";
-import { openEdit, openExport, openImport, openRemove, openReveal, openSchedule } from "./variables";
+import { openEdit, openExport, openImport, openMove, openRemove, openReveal, openSchedule } from "./variables";
 
 const orders: [Order, string][] = [
   ["name", "Nom"],
@@ -18,18 +18,19 @@ const orders: [Order, string][] = [
 const densityKey = "braise-dense";
 
 function details(el: HTMLElement, v: Variable): void {
-  if (v.state === "waiting") return openSchedule();
+  if (v.state === "waiting") return openSchedule(v.app);
   const away = v.apps.filter((a) => !a.online);
   const texts: Record<string, string> = {
     applied: "La valeur active est confirmée.",
     delivered: "La nouvelle valeur est remise, mais l’application n’a pas dit qu’elle l’a relue. Si elle ne relit pas cette variable pendant qu’elle tourne, passe-la « Au redémarrage ».",
-    saved: "Aucune application n’est branchée à cet environnement.",
+    saved: v.hiddenFor?.length ? "Chaque application a sa propre valeur pour cette variable." : "Aucune application ne la reçoit pour l’instant.",
     working: away.length ? "En attente de connexion. La nouvelle valeur sera transmise dès que l’application sera disponible." : "La demande a été envoyée. La confirmation est en cours.",
     refused: `${v.reason ?? ""} L’ancienne valeur a été rétablie.`,
   };
   togglePop(
     el,
     <Message title={<code>{v.name}</code>}>
+      {v.appName && <p>Propre à {v.appName}.</p>}
       <p>{texts[v.state]}</p>
       {v.apps.map((a) => (
         <div class="line" key={a.app}>
@@ -38,6 +39,17 @@ function details(el: HTMLElement, v: Variable): void {
         </div>
       ))}
     </Message>,
+  );
+}
+
+/** Where a variable lives, in words. */
+function Level({ v }: { v: Variable }) {
+  return (
+    <small class={"level" + (v.app ? " own" : "")}>
+      {v.app ? v.appName : "Globale"}
+      {v.overrides && " · remplace la globale"}
+      {!!v.hiddenFor?.length && ` · sauf ${v.hiddenFor.join(", ")}`}
+    </small>
   );
 }
 
@@ -119,7 +131,42 @@ export function ProjectPage() {
 
   if (!env) return <div class="content" />;
   const siblings = projects?.find((p) => p.id === env.projectId)?.environments ?? [];
-  const waiting = env.variables.some((v) => v.state === "waiting");
+  const restarts = plans({ ...env, pending: env.variables.filter((v) => !v.app && v.state === "waiting").length });
+  const [restart] = restarts;
+  const leveled = env.variables.some((v) => v.app);
+  const levelName = view.app === null ? "" : view.app ? (env.apps.find((a) => a.id === view.app)?.name ?? "") : "Globales";
+
+  const levelMenu = (el: HTMLElement) =>
+    togglePop(
+      el,
+      <>
+        <Option active={view.app === null} onPick={() => change({ app: null })}>
+          Toutes les variables
+        </Option>
+        <Option active={view.app === 0} onPick={() => change({ app: 0 })}>
+          Globales
+        </Option>
+        <hr />
+        <div class="label">Propres à</div>
+        {env.apps.map((a) => (
+          <Option key={a.id} active={view.app === a.id} onPick={() => change({ app: a.id })}>
+            {a.name}
+          </Option>
+        ))}
+      </>,
+    );
+  const restartMenu = (el: HTMLElement) =>
+    togglePop(
+      el,
+      <>
+        <div class="label">Redémarrages prévus</div>
+        {restarts.map((p) => (
+          <Option key={p.app} icon="clock-3" onPick={() => openSchedule(p.app)}>
+            {p.appName || "Toutes les applications"} · {planLabel(p.at, now)}
+          </Option>
+        ))}
+      </>,
+    );
 
   const filterMenu = (el: HTMLElement, what: "type" | "state") =>
     togglePop(
@@ -201,6 +248,11 @@ export function ProjectPage() {
         <Option icon="copy" onPick={() => copy(v.name, "Nom copié")}>
           Copier le nom
         </Option>
+        {env.apps.length > 0 && v.hasValue && (
+          <Option icon="boxes" onPick={() => openMove(v)}>
+            {v.app ? "Rendre globale" : "Réserver à une application"}
+          </Option>
+        )}
         <hr />
         <Option icon="list-filter" onPick={() => change({ state: v.state })}>
           Même état
@@ -221,11 +273,11 @@ export function ProjectPage() {
         <h1>Variables</h1>
         <span id="total">{list.length === env.variables.length ? list.length : `${list.length} / ${env.variables.length}`}</span>
         <div class="grow" />
-        <button type="button" class="btn" id="import" aria-label="Importer un fichier .env" onClick={() => openImport()}>
+        <button type="button" class="btn" id="import" aria-label="Importer un fichier .env" onClick={() => openImport("", view.app ?? 0)}>
           <Icon n="upload" />
           <span>Importer .env</span>
         </button>
-        <button type="button" class="btn primary" id="create" aria-label="Nouvelle variable" onClick={() => openEdit()}>
+        <button type="button" class="btn primary" id="create" aria-label="Nouvelle variable" onClick={() => openEdit(undefined, { app: view.app ?? 0 })}>
           <Icon n="plus" />
           <span>Nouvelle variable</span>
         </button>
@@ -239,11 +291,18 @@ export function ProjectPage() {
             </button>
           ))}
         </div>
-        {waiting && env.planAt && (
-          <button type="button" id="restart" aria-label={`Redémarrage groupé · ${planLabel(env.planAt, now)}`} onClick={openSchedule}>
+        {restart && restarts.length === 1 && (
+          <button type="button" id="restart" aria-label={`Redémarrage groupé · ${planLabel(restart.at, now)}`} onClick={() => openSchedule(restart.app)}>
             <Icon n="clock-3" />
-            Redémarrage · {planLabel(env.planAt, now)}
+            {restart.appName || "Redémarrage"} · {planLabel(restart.at, now)}
             <Icon n="chevron-right" />
+          </button>
+        )}
+        {restarts.length > 1 && (
+          <button type="button" id="restart" onClick={(e) => restartMenu(e.currentTarget)}>
+            <Icon n="clock-3" />
+            {restarts.length} redémarrages
+            <Icon n="chevron-down" />
           </button>
         )}
       </div>
@@ -265,6 +324,12 @@ export function ProjectPage() {
             <Icon n="x" />
           </button>
         </div>
+        {env.apps.length > 0 && (
+          <button type="button" id="level" class={"btn filter" + (view.app === null ? "" : " on")} aria-label={"Filtrer par application" + (levelName && ` · ${levelName}`)} onClick={(e) => levelMenu(e.currentTarget)}>
+            <span>{levelName || "Pour"}</span>
+            <Icon n="chevron-down" />
+          </button>
+        )}
         <button type="button" id="type" class={"btn filter" + (view.hot === null ? "" : " on")} aria-label={"Filtrer par type" + (view.hot === null ? "" : view.hot ? " · À chaud" : " · Au redémarrage")} onClick={(e) => filterMenu(e.currentTarget, "type")}>
           <span>{view.hot === null ? "Type" : view.hot ? "À chaud" : "Au redémarrage"}</span>
           <Icon n="chevron-down" />
@@ -314,21 +379,22 @@ export function ProjectPage() {
           </thead>
           <tbody>
             {list.map((v, i) => (
-              <tr key={v.id} class={[picked.has(v.id) && "selected", flash.has(v.name) && "applied"].filter(Boolean).join(" ")}>
+              <tr key={v.id} class={[picked.has(v.id) && "selected", flash.has(keyOf(v)) && "applied"].filter(Boolean).join(" ")}>
                 <td>
                   <label class="tick">
-                    <input type="checkbox" aria-label={`Sélectionner ${v.name}`} checked={picked.has(v.id)} onClick={(e) => pick(i, e.currentTarget.checked, e.shiftKey)} />
+                    <input type="checkbox" aria-label={`Sélectionner ${labelOf(v)}`} checked={picked.has(v.id)} onClick={(e) => pick(i, e.currentTarget.checked, e.shiftKey)} />
                   </label>
                 </td>
                 <td>
-                  <button type="button" class="key" title={v.description || v.name} onClick={() => openEdit(v)}>
+                  <button type="button" class="key" title={v.description || v.name} aria-label={labelOf(v)} onClick={() => openEdit(v)}>
                     {v.name}
                   </button>
+                  {leveled && <Level v={v} />}
                 </td>
                 <td>
                   <span class="mask">
                     <code aria-label="Valeur masquée">••••••••</code>
-                    <button type="button" class="iconbtn" aria-label={`Afficher ${v.name}`} title="Afficher la valeur" onClick={() => openReveal(v)}>
+                    <button type="button" class="iconbtn" aria-label={`Afficher ${labelOf(v)}`} title="Afficher la valeur" onClick={() => openReveal(v)}>
                       <Icon n="eye" />
                     </button>
                   </span>
@@ -337,11 +403,11 @@ export function ProjectPage() {
                   <Kind hot={v.hot} />
                 </td>
                 <td>
-                  <StateButton name={v.name} state={v.state} planAt={env.planAt} onClick={(el) => details(el, v)} />
+                  <StateButton name={labelOf(v)} state={v.state} planAt={planAt(env, v.app)} onClick={(el) => details(el, v)} />
                 </td>
                 <td class="when">{ago(v.changedAt, now)}</td>
                 <td>
-                  <button type="button" class="iconbtn more" aria-label={`Actions pour ${v.name}`} onClick={(e) => rowMenu(e.currentTarget, v)}>
+                  <button type="button" class="iconbtn more" aria-label={`Actions pour ${labelOf(v)}`} onClick={(e) => rowMenu(e.currentTarget, v)}>
                     <Icon n="ellipsis" />
                   </button>
                 </td>
@@ -366,7 +432,7 @@ export function ProjectPage() {
           <button
             type="button"
             onClick={() => {
-              const names = list.filter((v) => picked.has(v.id)).map((v) => v.name);
+              const names = [...new Set(list.filter((v) => picked.has(v.id)).map((v) => v.name))];
               void copy(names.join("\n"), names.length === 1 ? "Nom copié" : `${names.length} noms copiés`);
             }}
           >

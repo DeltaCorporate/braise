@@ -32,6 +32,7 @@ Changing one variable often means editing a `.env` on a server, or a commit, a p
 - **A bad value undoes itself.** If the application refuses it or does not come back, the previous one returns.
 - **An outage of the vault is not yours.** Applications keep running, and can start from an encrypted local copy.
 - **Small.** About 13 MB of memory for the server and 10 MB per application ([measures](docs/MEASURES.md)).
+- **Shared or private.** A variable is global, or belongs to one application: the front end never receives the secrets of the API.
 - **Careful.** Encrypted values, TOTP, one read-only token per application, an audit trail that never contains a value ([threat model](docs/SECURITY.md)).
 
 ## How it works

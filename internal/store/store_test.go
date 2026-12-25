@@ -220,3 +220,72 @@ func TestRestoreKeepsTheOldJournal(t *testing.T) {
 		t.Fatal("the last change is lost")
 	}
 }
+
+// openOld creates a database as release 1.1.0 left it.
+func openOld(t *testing.T, path string) *DB {
+	t.Helper()
+	all := migrations
+	migrations = all[:1]
+	defer func() { migrations = all }()
+	db, err := Open(path, key(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestOldDatabaseKeepsEverything(t *testing.T) {
+	path := DefaultPath(t.TempDir())
+	db := openOld(t, path)
+	fill(t, db)
+	for _, q := range []string{
+		"UPDATE variables SET active_version = 1, description = 'kept', hot = 1",
+		"INSERT INTO variables (id, env_id, name, changed_at) VALUES (40, 1, 'DELETED', 0)",
+		"DELETE FROM variables WHERE id = 40",
+		"INSERT INTO apps (id, env_id, name, token_hash, token_at, created_at) VALUES (1, 1, 'api', x'01', 0, 0)",
+		"INSERT INTO app_items (app_id, variable_id, version_id, confirmed) VALUES (1, 1, 1, 1)",
+		"INSERT INTO rejections (app_id, version_id, reason, at) VALUES (1, 1, 'why', 0)",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	db.Close()
+	if _, err := Open(path, key(t, 2)); !errors.Is(err, ErrWrongKey) {
+		t.Fatal(err)
+	}
+
+	db, err := Open(path, key(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if readBack(t, db) != secret {
+		t.Fatal("value lost")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM variables v JOIN versions r ON r.id = v.active_version
+		JOIN app_items i ON i.variable_id = v.id JOIN rejections j ON j.version_id = r.id
+		WHERE v.app_id IS NULL AND v.name = 'A' AND v.description = 'kept' AND v.hot = 1`).Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	res, err := db.Exec("INSERT INTO variables (env_id, app_id, name, changed_at) VALUES (1, 1, 'A', 0)")
+	if err != nil {
+		t.Fatal("the same name must be free at the other level", err)
+	}
+	if id, _ := res.LastInsertId(); id != 41 {
+		t.Fatal("a number was given out twice", id)
+	}
+	if _, err := db.Exec("INSERT INTO variables (env_id, name, changed_at) VALUES (1, 'A', 0)"); err == nil {
+		t.Fatal("two globals with one name")
+	}
+	// The links still work after the rebuild.
+	if _, err := db.Exec("DELETE FROM projects"); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"variables", "versions", "apps", "app_items", "rejections"} {
+		if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal(table, n, err)
+		}
+	}
+}

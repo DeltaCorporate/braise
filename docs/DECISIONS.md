@@ -16,6 +16,8 @@ Chaque environnement a un état actif et, au plus, un état prévu (le redémarr
 
 ## 4. Un seul redémarrage prévu par environnement
 
+*Depuis la 1.2 : un pour les variables globales et un par application, voir 24.*
+
 Tous les changements en attente partent ensemble, une seule coupure. Le lanceur reçoit à l'avance les valeurs et l'heure, et garde les deux dans sa copie chiffrée : l'heure tient même si le serveur est en panne.
 
 ## 5. Six états au lieu de quatre
@@ -53,7 +55,7 @@ C'est la règle de la RFC 6238 : un code vu par-dessus l'épaule ne vaut plus ri
 
 ## 12. Un code aussi pour créer un jeton
 
-Un jeton donne toutes les valeurs d'un environnement. Sans ce contrôle, une session volée contournerait le code demandé pour afficher ou exporter.
+Un jeton donne les variables globales et celles de son application. Sans ce contrôle, une session volée contournerait le code demandé pour afficher ou exporter.
 
 Changer une variable revient au même : `NODE_OPTIONS`, par exemple, fait exécuter du code à l'application. Tout changement demande donc un code saisi depuis moins de quinze minutes. Se connecter compte. Prix : un code de temps en temps ; la page le demande par-dessus la fenêtre ouverte, puis reprend. Révoquer un jeton et se déconnecter n'attendent jamais.
 
@@ -103,3 +105,15 @@ Elle est utile (« au moins 100 attendu »), donc gardée. Le lanceur y masque l
 ## 23. HTTPS jusqu'au coffre quand le proxy est ailleurs
 
 Sur la même machine, HTTP dans un réseau Docker privé suffit. Entre deux machines, mots de passe et valeurs traverseraient le réseau en clair : `BRAISE_PROXY_TLS=on` garde le certificat du coffre sur ce trajet. Les adresses des clients restent lues chez ce proxy seulement.
+
+## 24. Deux niveaux : globales, et propres à une application
+
+Un projet a souvent un service qui garde des secrets et d'autres qui ne doivent pas les voir. Une variable est donc globale à l'environnement, ou propre à une application. Un jeton lit les globales et celles de son application, rien d'autre : ni valeur, ni nom. Une seule requête en décide (`received`, dans `internal/core/levels.go`).
+
+- **Même nom aux deux niveaux :** celle de l'application gagne. La supprimer rend la globale, qui s'applique alors à sa façon, à chaud ou au redémarrage.
+- **Deux heures possibles :** les globales ont leur redémarrage, chaque application a le sien. Le protocole n'en transporte qu'un, le prochain ; le suivant part ensuite. Prix : si le coffre est injoignable à ce moment-là, le second attend son retour.
+- **Déplacer sans redémarrer pour rien :** la copie garde, pour les lanceurs, le numéro de la version d'origine. L'application qui avait la valeur ne voit aucun changement.
+- **Refus d'une valeur déplacée :** noté pour l'application concernée, sans retour pour les autres. La valeur marche là d'où elle vient.
+- **Une globale supprimée** n'est signalée qu'aux applications qui ont pu la connaître. Une application créée ensuite n'apprend pas son nom.
+
+Le protocole ne change pas : les lanceurs 1.0 et 1.1 conviennent. Une base plus ancienne s'ouvre avec toutes ses variables en globales. Le retour à une version antérieure demande la sauvegarde faite avant.

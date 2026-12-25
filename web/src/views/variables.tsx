@@ -3,10 +3,12 @@ import { useEffect, useState } from "preact/hooks";
 import { count, dateInput, hour, instant, moment, planLabel, planSentence, proposedPlan } from "../format";
 import { Icon } from "../icons";
 import { api, closeDialog, expect, openDialog, refresh, say, store } from "../store";
+import { keyOf, labelOf, planAt, receivers } from "../table";
 import type { Change, Environment, ImportRow, Revealed, Variable, Version, When } from "../types";
 import { Btn, CodeField, Entry, Field, Form, Kind, Note, ValueField, download } from "../ui";
 
 export interface Draft {
+  app?: number;
   value?: string;
   hot?: boolean;
   description?: string;
@@ -15,59 +17,86 @@ export interface Draft {
 
 const secondsShown = 20;
 
-/** Applications of the environment that use its variables. */
-const users = (env: Environment) => env.apps.filter((a) => !a.revoked);
+const appName = (env: Environment, app: number) => env.apps.find((a) => a.id === app)?.name ?? "";
 
-async function save(env: Environment, changes: Change[], when: When): Promise<void> {
-  await api(`/envs/${env.id}/changes`, { changes, when });
-  await saved(env, changes, when);
+async function save(env: Environment, app: number, changes: Change[], when: When): Promise<void> {
+  await api(`/envs/${env.id}/changes`, { app, changes, when });
+  await saved(env, app, changes, when);
 }
 
 /** Closes the dialog and follows the changes until the applications answer. */
-async function saved(env: Environment, changes: { name: string; hot: boolean }[], when: When): Promise<void> {
+async function saved(env: Environment, app: number, changes: { name: string; hot: boolean }[], when: When): Promise<void> {
   const nowApplied = "now" in when ? changes : changes.filter((c) => c.hot);
-  expect(env.id, nowApplied.map((c) => c.name));
+  expect(env.id, nowApplied.map((c) => keyOf({ app, name: c.name })));
   closeDialog();
   if ("at" in when) say(`Redémarrage prévu · ${planLabel(when.at as number)}`);
   await refresh();
 }
 
 /** Saves live changes at once, and asks when for the others. */
-function submit(env: Environment, changes: Change[], back: () => void): unknown {
-  if (changes.every((c) => c.hot)) return save(env, changes, {});
-  if (users(env).length === 0) return save(env, changes, { now: true });
-  openDialog(<Schedule env={env} changes={changes} back={back} send={(when) => save(env, changes, when)} />);
+function submit(env: Environment, app: number, changes: Change[], back: () => void): unknown {
+  if (changes.every((c) => c.hot)) return save(env, app, changes, {});
+  if (receivers(env, app).length === 0) return save(env, app, changes, { now: true });
+  openDialog(<Schedule env={env} app={app} changes={changes} back={back} send={(when) => save(env, app, changes, when)} />);
 }
+
+/** Who receives a variable: every application, or one. */
+function LevelField({ env, app, onPick, label = "Pour" }: { env: Environment; app: number; onPick: (app: number) => void; label?: string }) {
+  if (!env.apps.length) return null;
+  return (
+    <label class="field">
+      {label}
+      <select aria-label={label} value={app} onChange={(e) => onPick(Number(e.currentTarget.value))}>
+        <option value={0}>Toutes les applications (globale)</option>
+        {env.apps.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name} seulement
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const Overrides = ({ name }: { name: string }) => (
+  <Note>
+    <code>{name}</code> existe aussi en globale. Cette application recevra la sienne.
+  </Note>
+);
 
 export const openEdit = (v?: Variable, draft?: Draft) => openDialog(<Edit v={v} draft={draft} />);
 
 function Edit({ v, draft = {} }: { v?: Variable; draft?: Draft }) {
   const env = store.env!;
+  const [app, setApp] = useState(draft.app ?? v?.app ?? 0);
   const [hot, setHot] = useState(draft.hot ?? v?.hot ?? true);
   const [value, setValue] = useState(draft.value ?? "");
   const [empty, setEmpty] = useState(false);
   const [name, setName] = useState(draft.name ?? "");
   const [description, setDescription] = useState(draft.description ?? v?.description ?? "");
-  const current: Draft = { value, hot, description, name };
+  const current: Draft = { app, value, hot, description, name };
   const keeps = value === "" && !empty;
 
   const send = () => {
-    if (!v && env.variables.some((x) => x.name === name)) throw new Error("Ce nom existe déjà.");
+    if (!v && env.variables.some((x) => x.app === app && x.name === name)) throw new Error("Ce nom existe déjà.");
     if (!v && keeps) throw new Error("Indique une valeur, ou coche « Valeur vide ».");
     const change: Change = { name: v?.name ?? name, value: keeps ? null : value, hot, description };
     // Only the description or the way to apply it changed: nothing to restart for.
-    if (v && keeps) return save(env, [change], {});
-    return submit(env, [change], () => openEdit(v, current));
+    if (v && keeps) return save(env, app, [change], {});
+    return submit(env, app, [change], () => openEdit(v, current));
   };
   return (
-    <Form title={v?.name ?? "Nouvelle variable"} submit={hot || users(env).length === 0 || (v && keeps) ? "Enregistrer" : "Choisir l’heure"} onSubmit={send}>
+    <Form title={v?.name ?? "Nouvelle variable"} eyebrow={v && env.apps.length ? v.appName || "Globale" : undefined} submit={hot || receivers(env, app).length === 0 || (v && keeps) ? "Enregistrer" : "Choisir l’heure"} onSubmit={send}>
       {v?.state === "refused" && (
         <div class="problem">
           <Icon n="circle-x" /> {v.reason} L’ancienne valeur a été rétablie.
         </div>
       )}
-      {v?.state === "waiting" && env.planAt && <div class="problem">Changement prévu · {planLabel(env.planAt)}. La valeur actuelle reste active.</div>}
+      {v?.state === "waiting" && planAt(env, app) && <div class="problem">Changement prévu · {planLabel(planAt(env, app)!)}. La valeur actuelle reste active.</div>}
       {!v && <Field label="Nom" class="mono" required maxLength={64} pattern="[A-Za-z_][A-Za-z0-9_]*" placeholder="LOG_LEVEL" spellcheck={false} value={name} onInput={(e) => setName(e.currentTarget.value.trim())} />}
+      {!v && <LevelField env={env} app={app} onPick={setApp} />}
+      {app !== 0 && env.variables.some((x) => !x.app && x.name === (v?.name ?? name)) && <Overrides name={v?.name ?? name} />}
+      {!!v?.hiddenFor?.length && <Note>{v.hiddenFor.join(", ")} : ce changement ne compte pas, une valeur propre la remplace.</Note>}
       <ValueField label="Nouvelle valeur" name="value" placeholder={v ? "Laisse vide pour garder la valeur actuelle" : "info"} value={value} onInput={(e) => setValue(e.currentTarget.value)} autofocus={!!v} />
       {value === "" && (
         <label class="checkline">
@@ -77,7 +106,7 @@ function Edit({ v, draft = {} }: { v?: Variable; draft?: Draft }) {
       )}
       <Field label="Description" maxLength={180} placeholder="Usage de la variable" value={description} onInput={(e) => setDescription(e.currentTarget.value)} />
       <fieldset>
-        <legend>Application</legend>
+        <legend>Prise en compte</legend>
         {[true, false].map((h) => (
           <label class="choice" key={String(h)}>
             <input name="apply" type="radio" checked={hot === h} onChange={() => setHot(h)} />
@@ -138,7 +167,7 @@ function Compare({ v, version, draft }: { v: Variable; version: Version; draft: 
       }}
     >
       <Note>
-        Accès à <code>{v.name}</code>. Cette lecture sera inscrite au journal.
+        Accès à <code>{labelOf(v)}</code>. Cette lecture sera inscrite au journal.
       </Note>
       <CodeField />
     </Form>
@@ -168,7 +197,7 @@ export const openReveal = (v: Variable) =>
       }}
     >
       <Note>
-        Accès à <code>{v.name}</code>. Cette lecture sera inscrite au journal.
+        Accès à <code>{labelOf(v)}</code>. Cette lecture sera inscrite au journal.
       </Note>
       <CodeField />
     </Form>,
@@ -187,26 +216,79 @@ function Shown({ read }: { read: Revealed }) {
 
 export function openRemove(v: Variable): void {
   const env = store.env!;
-  const change: Change = { name: v.name, value: null, hot: v.hot, delete: true };
+  // The global value takes over, the way it always applies.
+  const global = v.overrides ? env.variables.find((x) => !x.app && x.name === v.name) : undefined;
+  const hot = global?.hot ?? v.hot;
+  const change: Change = { name: v.name, value: null, hot, delete: true };
+  const [who, keep] = v.app ? [`${v.appName} ne la recevra plus`, `${v.appName} la gardera`] : ["Les applications ne la recevront plus", "Les applications la garderont"];
   openDialog(
-    <Form title={`Supprimer ${v.name} ?`} submit={v.hot || users(env).length === 0 ? "Supprimer" : "Choisir l’heure"} onSubmit={() => submit(env, [change], () => openRemove(v))}>
-      <Note>{v.hot ? "Les applications ne la recevront plus, dès maintenant." : "Les applications la garderont jusqu’au redémarrage."}</Note>
+    <Form title={`Supprimer ${v.name} ?`} eyebrow={v.appName} submit={hot || receivers(env, v.app).length === 0 ? "Supprimer" : "Choisir l’heure"} onSubmit={() => submit(env, v.app, [change], () => openRemove(v))}>
+      <Note>{hot ? `${who}, dès maintenant.` : `${keep} jusqu’au redémarrage.`}</Note>
+      {global && <Note>Elle recevra ensuite la valeur globale du même nom.</Note>}
     </Form>,
+  );
+}
+
+export const openMove = (v: Variable) => openDialog(<Move v={v} />);
+
+function Move({ v }: { v: Variable }) {
+  const env = store.env!;
+  const free = env.apps.filter((a) => !v.hiddenFor?.includes(a.name));
+  const [to, setTo] = useState(free[0]?.id ?? 0);
+  const app = v.app || to;
+  const holders = env.variables.filter((x) => x.app && x.name === v.name && x.hasValue).map((x) => x.app);
+  const others = receivers(env, 0).filter((a) => a.id !== app && !holders.includes(a.id));
+  const names = others.map((a) => a.name).join(", ");
+  const direct = v.hot || !others.length;
+  const send = async (when: When) => {
+    await api(`/variables/${v.id}/move`, { app: v.app ? 0 : to, when });
+    closeDialog();
+    say("at" in when ? `Déplacement prévu · ${planLabel(when.at as number)}` : v.app ? `${v.name} est globale` : `${v.name} est réservée à ${appName(env, to)}`);
+    await refresh();
+  };
+  const submitMove = () => {
+    if (direct) return send({});
+    openDialog(<Schedule env={env} app={0} changes={[{ name: v.name, hot: false }]} back={() => openMove(v)} send={send} />);
+  };
+  return (
+    <Form title={v.app ? `Rendre ${v.name} globale ?` : `Réserver ${v.name}`} eyebrow={v.appName || "Globale"} submit={direct ? (v.app ? "Rendre globale" : "Réserver") : "Choisir l’heure"} disabled={!app} onSubmit={submitMove}>
+      {v.app ? (
+        <div class="problem">
+          <Icon n="circle-alert" /> Toutes les applications de {env.name} recevront cette valeur{names && `, donc aussi ${names}`}. Celles que tu brancheras plus tard aussi.
+        </div>
+      ) : (
+        <>
+          <label class="field">
+            Application
+            <select aria-label="Application" value={to} onChange={(e) => setTo(Number(e.currentTarget.value))}>
+              {free.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Note>{names ? `${names} : plus d’accès à cette variable${v.hot ? ", dès maintenant" : " après le redémarrage"}. La valeur déjà reçue reste connue : change-la si elle est secrète.` : "Aucune autre application ne la reçoit."}</Note>
+        </>
+      )}
+      <Note>{appName(env, app)} garde sa valeur.</Note>
+    </Form>
   );
 }
 
 // ---- planned restart ----
 
-export function openSchedule(): void {
+export function openSchedule(app = 0): void {
   const env = store.env!;
   openDialog(
     <Schedule
       env={env}
+      app={app}
       changes={[]}
       send={async (when) => {
-        const waiting = env.variables.filter((v) => v.state === "waiting");
-        await api(`/envs/${env.id}/plan`, when);
-        await saved(env, waiting.map((v) => ({ name: v.name, hot: false })), when);
+        const waiting = env.variables.filter((v) => v.app === app && v.state === "waiting");
+        await api(`/envs/${env.id}/plan`, { ...when, app });
+        await saved(env, app, waiting.map((v) => ({ name: v.name, hot: false })), when);
       }}
     />,
   );
@@ -214,23 +296,28 @@ export function openSchedule(): void {
 
 interface ScheduleProps {
   env: Environment;
+  app: number;
   changes: { name: string; hot: boolean }[];
   back?: () => void;
   send: (when: When) => Promise<void>;
 }
 
-function Schedule({ env, changes, back, send }: ScheduleProps) {
+/** A restart already planned at the other level: at the same time, there is a single interruption. */
+const nearby = (env: Environment, app: number) => (app ? env.planAt : env.apps.map((a) => a.planAt ?? 0).filter(Boolean).sort()[0]);
+
+function Schedule({ env, app, changes, back, send }: ScheduleProps) {
   const [choice, setChoice] = useState<"now" | "proposed" | "exact">("proposed");
-  const [proposed] = useState(() => proposedPlan(env.planAt));
-  const waiting = env.variables.filter((v) => v.state === "waiting" && !changes.some((c) => c.name === v.name));
+  const [proposed] = useState(() => proposedPlan(planAt(env, app) ?? nearby(env, app)));
+  const waiting = env.variables.filter((v) => v.app === app && v.state === "waiting" && !changes.some((c) => c.name === v.name));
   const names = [...waiting.map((v) => v.name), ...changes.filter((c) => !c.hot).map((c) => c.name)];
   const live = changes.filter((c) => c.hot).length;
   return (
     <Form
       title="Redémarrage groupé"
+      eyebrow={app ? appName(env, app) : undefined}
       submit={changes.length ? "Confirmer" : "Enregistrer"}
       cancel={null}
-      left={back ? <Btn onClick={back}>Retour</Btn> : <Btn onClick={() => openCancel(env, names.length)}>Annuler le groupe</Btn>}
+      left={back ? <Btn onClick={back}>Retour</Btn> : <Btn onClick={() => openCancel(env, app, names.length)}>Annuler le groupe</Btn>}
       onSubmit={(data) => {
         if (choice === "now") return send({ now: true });
         const at = choice === "proposed" ? proposed : instant(String(data.get("day")), String(data.get("hour")));
@@ -239,7 +326,7 @@ function Schedule({ env, changes, back, send }: ScheduleProps) {
       }}
     >
       <Note>
-        Une seule interruption pour {count(names.length, "changement")}. Les valeurs actuelles restent actives jusque-là.
+        Une seule interruption pour {count(names.length, "changement")}. Les valeurs actuelles restent actives jusque-là.{app !== 0 && ` Seule ${appName(env, app)} redémarre.`}
       </Note>
       <div class="chips">
         {names.map((n) => (
@@ -270,14 +357,14 @@ function Schedule({ env, changes, back, send }: ScheduleProps) {
   );
 }
 
-const openCancel = (env: Environment, n: number) =>
+const openCancel = (env: Environment, app: number, n: number) =>
   openDialog(
     <Form
       title="Annuler le redémarrage ?"
       submit="Abandonner les changements"
       cancel="Conserver"
       onSubmit={async () => {
-        await api(`/envs/${env.id}/plan/cancel`, {});
+        await api(`/envs/${env.id}/plan/cancel`, { app });
         closeDialog();
         say("Redémarrage annulé");
         await refresh();
@@ -289,10 +376,11 @@ const openCancel = (env: Environment, n: number) =>
 
 // ---- import and export ----
 
-export const openImport = (text = "") => openDialog(<Import text={text} wide />);
+export const openImport = (text = "", app = 0) => openDialog(<Import text={text} app={app} wide />);
 
-function Import({ text }: { text: string; wide: boolean }) {
+function Import({ text, app: first }: { text: string; app: number; wide: boolean }) {
   const env = store.env!;
+  const [app, setApp] = useState(first);
   const [raw, setRaw] = useState(text);
   const [error, setError] = useState("");
   const load = async (file: File | undefined) => {
@@ -306,9 +394,9 @@ function Import({ text }: { text: string; wide: boolean }) {
       title="Importer un .env"
       submit="Prévisualiser"
       onSubmit={async () => {
-        const rows = await api<ImportRow[]>(`/envs/${env.id}/import/preview`, { text: raw });
+        const rows = await api<ImportRow[]>(`/envs/${env.id}/import/preview`, { app, text: raw });
         if (!rows.length) throw new Error("Aucune variable dans ce texte.");
-        openDialog(<Preview env={env} text={raw} rows={rows} wide />);
+        openDialog(<Preview env={env} app={app} text={raw} rows={rows} wide />);
       }}
     >
       <label
@@ -327,6 +415,7 @@ function Import({ text }: { text: string; wide: boolean }) {
         Ou colle les lignes
         <textarea class="mono" rows={7} placeholder="LOG_LEVEL=debug" required spellcheck={false} autocomplete="off" value={raw} onInput={(e) => setRaw(e.currentTarget.value)} />
       </label>
+      <LevelField label="Ranger les variables pour" env={env} app={app} onPick={setApp} />
       <Note>Rien ne sera modifié avant la confirmation.</Note>
     </Form>
   );
@@ -341,26 +430,27 @@ const rowLabels: Record<ImportRow["status"], string> = {
   reserved: "Nom réservé à Braise",
 };
 
-function Preview({ env, text, rows }: { env: Environment; text: string; rows: ImportRow[]; wide: boolean }) {
+function Preview({ env, app, text, rows }: { env: Environment; app: number; text: string; rows: ImportRow[]; wide: boolean }) {
   const valid = rows.filter((r) => r.status === "new" || r.status === "changed");
   const [hot, setHot] = useState(() => new Set(valid.filter((r) => r.hot).map((r) => r.name)));
-  const back = () => openImport(text);
-  const again = () => openDialog(<Preview env={env} text={text} rows={rows} wide />);
+  const back = () => openImport(text, app);
+  const again = () => openDialog(<Preview env={env} app={app} text={text} rows={rows} wide />);
   const send = async (when: When) => {
-    await api(`/envs/${env.id}/import`, { text, hot: [...hot], when });
-    await saved(env, valid.map((r) => ({ name: r.name, hot: hot.has(r.name) })), when);
+    await api(`/envs/${env.id}/import`, { app, text, hot: [...hot], when });
+    await saved(env, app, valid.map((r) => ({ name: r.name, hot: hot.has(r.name) })), when);
   };
-  const cold = valid.length > hot.size && users(env).length > 0;
+  const cold = valid.length > hot.size && receivers(env, app).length > 0;
   return (
     <Form
       title="Aperçu de l’import"
+      eyebrow={env.apps.length ? appName(env, app) || "Globales" : undefined}
       submit={cold ? "Choisir l’heure" : "Confirmer"}
       disabled={!valid.length}
       cancel={null}
       left={<Btn onClick={back}>Retour</Btn>}
       onSubmit={() => {
         if (!cold) return send(valid.length > hot.size ? { now: true } : {});
-        openDialog(<Schedule env={env} changes={valid.map((r) => ({ name: r.name, hot: hot.has(r.name) }))} back={again} send={send} />);
+        openDialog(<Schedule env={env} app={app} changes={valid.map((r) => ({ name: r.name, hot: hot.has(r.name) }))} back={again} send={send} />);
       }}
     >
       <Note>
@@ -382,6 +472,7 @@ function Preview({ env, text, rows }: { env: Environment; text: string; rows: Im
             <code>{r.name || `Ligne ${r.line}`}</code>
             <span>
               {rowLabels[r.status]}
+              {r.overrides && " · remplace la globale"}
               {r.reference && " · contient ${…}, gardé tel quel"}
             </span>
             {valid.includes(r) ? (
@@ -416,11 +507,25 @@ export function openExport(): void {
       title="Exporter en .env"
       submit="Télécharger"
       onSubmit={async (data) => {
-        const { text } = await api<{ text: string }>(`/envs/${env.id}/export`, { code: data.get("code") });
-        download(`${env.project}-${env.name}.env`.toLowerCase().normalize("NFD").replace(/[^a-z0-9.-]/g, ""), text);
+        const app = Number(data.get("app") ?? 0);
+        const { text } = await api<{ text: string }>(`/envs/${env.id}/export`, { app, code: data.get("code") });
+        download(`${env.project}-${env.name}${app ? `-${appName(env, app)}` : ""}.env`.toLowerCase().normalize("NFD").replace(/[^a-z0-9.-]/g, ""), text);
         closeDialog();
       }}
     >
+      {env.apps.length > 0 && (
+        <label class="field">
+          Contenu
+          <select name="app" aria-label="Contenu">
+            <option value={0}>Les variables globales</option>
+            {env.apps.map((a) => (
+              <option key={a.id} value={a.id}>
+                Tout ce que reçoit {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <Note>Le fichier contiendra les valeurs en clair. L’export sera inscrit au journal.</Note>
       <CodeField />
     </Form>,

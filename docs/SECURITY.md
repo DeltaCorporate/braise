@@ -12,7 +12,7 @@ Les valeurs des variables, la clé maîtresse, les jetons des applications et le
 | Une page web malveillante ouverte dans ton navigateur | Cookie `HttpOnly`, `Secure`, `SameSite=Strict`, contrôle de l'origine (WebSocket compris), jeton CSRF, contrôle du nom d'hôte contre le « DNS rebinding », CSP sans script en ligne |
 | Quelqu'un qui vole la base ou une sauvegarde | Valeurs, clé TOTP et clé de l'autorité chiffrées en XChaCha20-Poly1305, liées à leur emplacement ; jetons, sessions et codes de secours gardés en empreintes |
 | Quelqu'un qui vole une session | Un code par lecture, par export et par jeton ; un code de moins de quinze minutes pour tout changement ; fin après 2 h d'inactivité ou 24 h |
-| Une application compromise, ou son jeton volé | Un seul environnement, en lecture seule ; révocation immédiate ; nombre de messages limité |
+| Une application compromise, ou son jeton volé | Les variables globales d'un seul environnement et les siennes, en lecture seule, sans même le nom de celles des autres ; révocation immédiate ; nombre de messages limité |
 | Une mauvaise valeur | Retour automatique à la précédente |
 
 Une valeur n'apparaît jamais dans un journal, une erreur du serveur, une adresse ou l'historique du navigateur. `TestNoValueLeaks` et les tests du navigateur le vérifient.
@@ -24,7 +24,7 @@ Une valeur n'apparaît jamais dans un journal, une erreur du serveur, une adress
 - **La base seule laisse voir** les noms des projets, des variables et des applications, les dates, les adresses IP des sessions, le journal et les raisons des refus.
 - **Une session volée dans les quinze minutes qui suivent un code** peut changer des variables, donc prendre la main sur une application. Elle ne peut toujours pas afficher une valeur dans l'interface. L'aperçu d'un import lui dirait seulement si une valeur devinée est la bonne.
 - **Une session volée plus tard** voit encore les noms, les états et le journal.
-- **Une application** peut refuser un changement récent : l'ancienne valeur revient alors pour tout son environnement.
+- **Une application** peut refuser un changement récent qu'elle reçoit : si la variable est globale, l'ancienne valeur revient alors pour toutes. Elle ne peut rien contre les variables propres aux autres.
 - **La raison d'un refus** est écrite par l'application. Les valeurs connues y sont masquées, pas toutes leurs transformations possibles.
 - **Restaurer une sauvegarde** ranime les jetons révoqués depuis, et l'ancien mot de passe.
 - **Un déni de service par une machine autorisée** reste possible : elle peut occuper toutes les connexions. Les applications continuent avec leurs valeurs.
