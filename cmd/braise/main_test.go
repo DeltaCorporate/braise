@@ -163,7 +163,7 @@ func open(t *testing.T) *demo {
 
 func (d *demo) set(name, value string, hot bool, when core.When) {
 	d.t.Helper()
-	must(d.t, d.core.Apply("test", d.env, []core.Change{{Name: name, Value: &value, Hot: hot}}, when))
+	must(d.t, d.core.Apply("test", d.env, 0, []core.Change{{Name: name, Value: &value, Hot: hot}}, when))
 }
 
 func (d *demo) state(name string) string {
@@ -201,6 +201,7 @@ func (d *demo) start(cmd *exec.Cmd) {
 	d.cmd = cmd
 	d.t.Cleanup(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait() // it writes in the directory that is about to be removed
 		if d.t.Failed() {
 			d.t.Logf("launcher:\n%s", d.out)
 		}
@@ -368,6 +369,85 @@ func TestOnce(t *testing.T) {
 	if _, ok := e.Env["BRAISE_HOT_FILE"]; ok {
 		t.Error("no live values for a one-off task")
 	}
+}
+
+// sibling is a second application of the same project, with its own token and process.
+func (d *demo) sibling(name string) *demo {
+	d.t.Helper()
+	o := *d
+	o.dir = filepath.Join(d.dir, name)
+	o.journal = filepath.Join(o.dir, "journal")
+	must(d.t, os.Mkdir(o.dir, 0o700))
+	var err error
+	o.app, o.token, err = d.core.AddApp("test", d.env, name)
+	must(d.t, err)
+	ca, err := os.ReadFile(filepath.Join(d.dir, "ca.pem"))
+	must(d.t, err)
+	must(d.t, os.WriteFile(filepath.Join(o.dir, "ca.pem"), ca, 0o600))
+	must(d.t, os.WriteFile(filepath.Join(o.dir, "token"), []byte(o.token), 0o600))
+	return &o
+}
+
+func (d *demo) own(name, value string, hot bool) {
+	d.t.Helper()
+	must(d.t, d.core.Apply("test", d.env, d.app, []core.Change{{Name: name, Value: &value, Hot: hot}}, now))
+}
+
+// Two real processes of one project: each gets its own variables, and only the one concerned
+// restarts. A one-off task gets the same as its application and leaves it connected.
+func TestVariablesOfOneApplication(t *testing.T) {
+	d := open(t)
+	web := d.sibling("web")
+	d.set("DEMO_SHARED", "all", false, now)
+	d.own("DEMO_KEY", "hidden-1", false)
+	d.run()
+	web.run()
+	d.wait("both started", func() bool { return len(d.events("start")) == 1 && len(web.events("start")) == 1 })
+	d.wait("applied", func() bool { return d.state("DEMO_KEY") == core.Applied && d.state("DEMO_SHARED") == core.Applied })
+
+	once := d.command("--once")
+	once.Env = append(once.Env, "BRAISE_CACHE_DIR="+filepath.Join(d.dir, "once"))
+	once.Args[len(once.Args)-1] = filepath.Join(d.dir, "once-journal")
+	must(t, once.Start())
+	defer once.Process.Kill()
+	task := *d
+	task.journal = filepath.Join(d.dir, "once-journal")
+	d.wait("the one-off task started", func() bool { return len(task.events("start")) == 1 })
+	if e := task.events("start")[0].Env; e["DEMO_KEY"] != "hidden-1" || e["DEMO_SHARED"] != "all" {
+		t.Fatal(e)
+	}
+	if !d.hub.Connected(d.app) {
+		t.Fatal("the task took the place of its application")
+	}
+
+	d.own("DEMO_KEY", "hidden-2", false)
+	d.wait("api restarted", func() bool { return len(d.events("start")) == 2 && d.state("DEMO_KEY") == core.Applied })
+	must(t, d.core.Move("test", variable(t, d, "DEMO_KEY"), 0, now))
+	d.wait("web has it too", func() bool { return len(web.events("start")) == 2 && d.state("DEMO_KEY") == core.Applied })
+	if e := web.events("start"); e[0].Env["DEMO_KEY"] != "" || e[1].Env["DEMO_KEY"] != "hidden-2" {
+		t.Fatal(e)
+	}
+	must(t, d.core.Move("test", variable(t, d, "DEMO_KEY"), d.app, now))
+	d.wait("web lost it", func() bool { return len(web.events("start")) == 3 })
+	if _, ok := web.events("start")[2].Env["DEMO_KEY"]; ok {
+		t.Fatal("web still has the value")
+	}
+	if n := len(d.events("start")); n != 2 {
+		t.Fatal("api had the value all along and must not restart", n)
+	}
+}
+
+func variable(t *testing.T, d *demo, name string) int64 {
+	t.Helper()
+	e, err := d.core.Environment(d.env)
+	must(t, err)
+	for _, v := range e.Variables {
+		if v.Name == name && v.HasValue {
+			return v.ID
+		}
+	}
+	t.Fatal("no " + name)
+	return 0
 }
 
 func TestExitCodeIsForwarded(t *testing.T) {

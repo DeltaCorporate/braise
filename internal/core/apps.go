@@ -117,7 +117,7 @@ func (s *Service) RevokeToken(actor string, id int64) error {
 	return s.replaceToken(actor, id, nil, "Révocation")
 }
 
-// DeleteApp revokes the token and forgets the application.
+// DeleteApp revokes the token and forgets the application, with its own variables.
 func (s *Service) DeleteApp(actor string, id int64) error {
 	if err := s.RevokeToken(actor, id); err != nil {
 		return err
@@ -132,6 +132,7 @@ func (s *Service) DeleteApp(actor string, id int64) error {
 	if err := s.audit(s.db, env, actor, "Suppression", name, ""); err != nil {
 		return err
 	}
+	s.reschedule() // its own restart goes with it
 	s.events.Changed(env, false)
 	return nil
 }
@@ -179,14 +180,10 @@ func (s *Service) Seen(app int64, launcher string, connected bool) error {
 	return nil
 }
 
-// StateFor builds the complete state an application needs, and logs the reading when it is sent.
-// The token is checked with the same view of the database: a revoked one gets nothing.
+// StateFor builds the complete state an application needs, and logs the reading when it is sent:
+// the globals and its own variables. The token is checked with the same view of the database: a
+// revoked one gets nothing.
 func (s *Service) StateFor(app int64, token, etag string) (*proto.State, string, error) {
-	env, name, err := s.app(s.db, app)
-	if err != nil {
-		return nil, "", err
-	}
-	state := &proto.State{App: name, Vars: []proto.Var{}}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, "", err
@@ -199,60 +196,32 @@ func (s *Service) StateFor(app int64, token, etag string) (*proto.State, string,
 	if !valid {
 		return nil, "", fault.New(proto.TokenRevoked, "Jeton révoqué.")
 	}
-	var planAt sql.NullInt64
-	if err := tx.QueryRow("SELECT plan_at FROM environments WHERE id = ?", env).Scan(&planAt); err != nil {
-		return nil, "", err
-	}
-	rows, err := tx.Query("SELECT id, name, hot, active_version, pending_version FROM variables WHERE env_id = ? ORDER BY name", env)
+	env, name, err := s.app(tx, app)
 	if err != nil {
 		return nil, "", err
 	}
-	type row struct {
-		variable
-		name string
-	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.name, &r.hot, &r.active, &r.pending); err != nil {
-			rows.Close()
-			return nil, "", err
-		}
-		all = append(all, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	// The next restart only: the state is sent again once it is done.
+	var planAt sql.NullInt64
+	if err := tx.QueryRow("SELECT min(plan_at) FROM (SELECT plan_at FROM environments WHERE id = ? UNION ALL SELECT plan_at FROM apps WHERE id = ?)", env, app).Scan(&planAt); err != nil {
 		return nil, "", err
 	}
-	var plan []proto.Var
-	for _, r := range all {
-		value, present, err := s.value(tx, r.id, r.active)
-		if err != nil {
-			return nil, "", err
-		}
-		current := proto.Var{Name: r.name, Value: value, Version: r.active.Int64, Hot: r.hot, Gone: !present}
-		known := r.active.Valid
-		if known {
-			state.Vars = append(state.Vars, current)
-		}
-		if r.pending.Valid {
-			value, present, err = s.value(tx, r.id, r.pending)
-			if err != nil {
-				return nil, "", err
-			}
-			current = proto.Var{Name: r.name, Value: value, Version: r.pending.Int64, Gone: !present}
-			known = true
-		}
-		if known {
-			plan = append(plan, current)
-		}
+	now, planned, err := s.received(tx, env, app, planAt)
+	if err != nil {
+		return nil, "", err
+	}
+	state := &proto.State{App: name}
+	if state.Vars, err = s.read(tx, now); err != nil {
+		return nil, "", err
 	}
 	if planAt.Valid {
-		state.Plan = &proto.Plan{At: planAt.Int64, Vars: plan}
+		state.Plan = &proto.Plan{At: planAt.Int64}
+		if state.Plan.Vars, err = s.read(tx, planned); err != nil {
+			return nil, "", err
+		}
 	}
-	now := state.Etag()
-	if now == etag {
-		return nil, now, nil
+	next := state.Etag()
+	if next == etag {
+		return nil, next, nil
 	}
 	sent := 0
 	for _, v := range state.Vars {
@@ -263,7 +232,24 @@ func (s *Service) StateFor(app int64, token, etag string) (*proto.State, string,
 	if err := s.audit(tx, env, name, "Lecture", plural(sent, "variable"), ""); err != nil {
 		return nil, "", err
 	}
-	return state, now, tx.Commit()
+	return state, next, tx.Commit()
+}
+
+// read decrypts what an application receives. A global hidden by its own variable is not opened.
+func (s *Service) read(q store.Querier, pairs []pair) ([]proto.Var, error) {
+	out := []proto.Var{}
+	for _, p := range pairs {
+		c := p.pick()
+		if !c.known {
+			continue
+		}
+		value, present, err := s.value(q, c.variable, sql.NullInt64{Int64: c.version, Valid: true})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, proto.Var{Name: p.name, Value: value, Version: c.wire, Hot: c.hot, Gone: !present})
+	}
+	return out, nil
 }
 
 // clean keeps the printable part of a text that comes from outside.
@@ -297,12 +283,14 @@ func (s *Service) Report(app int64, up proto.Up) error {
 		}
 		// A launcher keeps the time by itself: it may be slightly ahead of the server.
 		for _, v := range versions {
-			early, err := exists(tx, "SELECT 1 FROM variables WHERE env_id = ? AND pending_version = ?", env, v)
+			// A value moved from this application is not new to it.
+			early, err := exists(tx, `SELECT 1 FROM variables v JOIN versions p ON p.id = v.pending_version WHERE v.env_id = ?1 AND (v.app_id IS NULL OR v.app_id = ?2)
+				AND coalesce(p.wire, p.id) = ?3 AND NOT EXISTS (SELECT 1 FROM variables m WHERE m.id = p.moved_from AND m.app_id = ?2)`, env, app, v)
 			if err != nil {
 				return err
 			}
 			if early {
-				if err := s.promoteDue(tx, env, planTolerance); err != nil {
+				if err := s.promoteDue(tx, env, []int64{0, app}, planTolerance); err != nil {
 					return err
 				}
 				push = true
@@ -326,6 +314,31 @@ func (s *Service) Report(app int64, up proto.Up) error {
 	return nil
 }
 
+type holder struct {
+	variable int64
+	name     string
+}
+
+// holders finds the variables an application may know a version from: globals and its own. A
+// value being moved is at both levels under one number.
+func (s *Service) holders(tx *sql.Tx, app, env, wire int64) ([]holder, error) {
+	rows, err := tx.Query(`SELECT DISTINCT v.id, v.name FROM versions r JOIN variables v ON v.id = r.variable_id
+		WHERE v.env_id = ?1 AND (v.app_id IS NULL OR v.app_id = ?2) AND (r.id = ?3 AND r.wire IS NULL OR r.wire = ?3)`, env, app, wire)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []holder
+	for rows.Next() {
+		var h holder
+		if err := rows.Scan(&h.variable, &h.name); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) accept(tx *sql.Tx, app, env int64, name string, up proto.Up, versions []int64) error {
 	kind := up.Kind
 	switch kind {
@@ -337,35 +350,33 @@ func (s *Service) accept(tx *sql.Tx, app, env int64, name string, up proto.Up, v
 	var changed []string
 	var kept []int64
 	for _, v := range versions {
-		var variableID int64
-		var variableName string
-		err := tx.QueryRow("SELECT v.id, v.name FROM versions r JOIN variables v ON v.id = r.variable_id WHERE r.id = ? AND v.env_id = ?", v, env).Scan(&variableID, &variableName)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // another environment, or a version already pruned
-		}
+		held, err := s.holders(tx, app, env, v)
 		if err != nil {
 			return err
 		}
-		kept = append(kept, variableID)
-		var before int64
-		var sure bool
-		err = tx.QueryRow("SELECT version_id, confirmed FROM app_items WHERE app_id = ? AND variable_id = ?", app, variableID).Scan(&before, &sure)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if before == v && (sure || !confirmed) {
-			continue
-		}
-		if confirmed {
-			changed = append(changed, variableName)
-		}
-		if _, err := tx.Exec("INSERT INTO app_items (app_id, variable_id, version_id, confirmed) VALUES (?, ?, ?, ?) ON CONFLICT (app_id, variable_id) DO UPDATE SET version_id = excluded.version_id, confirmed = excluded.confirmed",
-			app, variableID, v, confirmed); err != nil {
-			return err
-		}
-		if confirmed {
-			if _, err := tx.Exec("DELETE FROM rejections WHERE app_id = ? AND version_id = ?", app, v); err != nil {
+		// Nothing when it comes from elsewhere, or when it was pruned.
+		for _, h := range held {
+			kept = append(kept, h.variable)
+			var before int64
+			var sure bool
+			err = tx.QueryRow("SELECT version_id, confirmed FROM app_items WHERE app_id = ? AND variable_id = ?", app, h.variable).Scan(&before, &sure)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
+			}
+			if before == v && (sure || !confirmed) {
+				continue
+			}
+			if confirmed && !slices.Contains(changed, h.name) {
+				changed = append(changed, h.name)
+			}
+			if _, err := tx.Exec("INSERT INTO app_items (app_id, variable_id, version_id, confirmed) VALUES (?, ?, ?, ?) ON CONFLICT (app_id, variable_id) DO UPDATE SET version_id = excluded.version_id, confirmed = excluded.confirmed",
+				app, h.variable, v, confirmed); err != nil {
+				return err
+			}
+			if confirmed {
+				if _, err := tx.Exec("DELETE FROM rejections WHERE app_id = ? AND version_id IN (SELECT id FROM versions WHERE variable_id = ? AND coalesce(wire, id) = ?)", app, h.variable, v); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -397,55 +408,69 @@ func (s *Service) accept(tx *sql.Tx, app, env int64, name string, up proto.Up, v
 	return s.auditNames(tx, env, name, "Application", changed, "")
 }
 
-// reject handles a change that broke an application. A fresh change is undone for the whole
-// environment. An old one is only noted: the launcher keeps its previous value by itself, and
-// the other applications are not restarted out of the blue.
+// reject handles a change that broke an application. A fresh change is undone, for everyone who
+// receives it. An old one is only noted: the launcher keeps its previous value by itself, and the
+// other applications are not restarted out of the blue. An application can only undo what it
+// receives.
 func (s *Service) reject(tx *sql.Tx, app, env int64, name string, versions []int64, reason string) (rolledBack bool, err error) {
 	reason = clean(reason, 200)
 	if reason == "" {
 		reason = "L’application s’est arrêtée."
 	}
+	now, _, err := s.received(tx, env, app, sql.NullInt64{})
+	if err != nil {
+		return false, err
+	}
 	var names []string
 	for _, v := range versions {
-		var variableID int64
-		var variableName, status string
-		var previous, activated sql.NullInt64
-		err := tx.QueryRow("SELECT v.id, v.name, r.status, r.previous, r.activated_at FROM versions r JOIN variables v ON v.id = r.variable_id WHERE r.id = ? AND v.env_id = ?", v, env).
-			Scan(&variableID, &variableName, &status, &previous, &activated)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
+		var target slot
+		var received int64 // the version the interface shows as refused
+		for _, p := range now {
+			if c := p.pick(); c.known && c.wire == v {
+				target, received = c, c.version
+				names = append(names, p.name)
+				// Its own value was removed and the global one took over: that is what broke it.
+				if !c.own && p.own.known && !p.own.present && p.own.at >= c.at {
+					target = p.own
+				}
+				break
+			}
 		}
-		if err != nil {
-			return false, err
-		}
-		switch status {
-		case "superseded":
+		if received == 0 {
 			// Replaced in the meantime: make sure nobody goes back to it.
-			if _, err := tx.Exec("UPDATE versions SET previous = ? WHERE previous = ?", previous, v); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec("UPDATE versions SET status = 'refused', reason = ? WHERE id = ?", reason, v); err != nil {
-				return false, err
-			}
-		case "active":
-			if s.now()-activated.Int64 > rollbackWindow.Milliseconds() {
-				if _, err := tx.Exec("INSERT INTO rejections (app_id, version_id, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET reason = excluded.reason, at = excluded.at", app, v, reason, s.now()); err != nil {
+			for _, q := range []string{
+				`UPDATE versions SET previous = (SELECT previous FROM versions WHERE id = ?3) WHERE previous = ?3 AND EXISTS (SELECT 1 FROM versions r JOIN variables v ON v.id = r.variable_id
+				 WHERE r.id = ?3 AND r.status = 'superseded' AND v.env_id = ?1 AND (v.app_id IS NULL OR v.app_id = ?2))`,
+				`UPDATE versions SET status = 'refused', reason = ?4 WHERE id = ?3 AND status = 'superseded'
+				 AND variable_id IN (SELECT id FROM variables WHERE env_id = ?1 AND (app_id IS NULL OR app_id = ?2))`,
+			} {
+				if _, err := tx.Exec(q, env, app, v, reason); err != nil {
 					return false, err
 				}
-				names = append(names, variableName)
-				continue
 			}
-			rolledBack = true
-			if _, err := tx.Exec("UPDATE versions SET status = 'refused', reason = ? WHERE id = ?", reason, v); err != nil {
+			continue
+		}
+		var previous sql.NullInt64
+		var moved bool
+		if err := tx.QueryRow("SELECT previous, wire IS NOT NULL FROM versions WHERE id = ?", target.version).Scan(&previous, &moved); err != nil {
+			return false, err
+		}
+		// A moved value works where it comes from: there is no older one to go back to.
+		if moved || s.now()-target.at > rollbackWindow.Milliseconds() {
+			if _, err := tx.Exec("INSERT INTO rejections (app_id, version_id, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET reason = excluded.reason, at = excluded.at", app, received, reason, s.now()); err != nil {
 				return false, err
 			}
-			if _, err := tx.Exec("UPDATE versions SET status = 'active' WHERE id = ?", previous); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec("UPDATE variables SET active_version = ?, refused_version = ?, changed_at = ? WHERE id = ?", previous, v, s.now(), variableID); err != nil {
-				return false, err
-			}
-			names = append(names, variableName)
+			continue
+		}
+		rolledBack = true
+		if _, err := tx.Exec("UPDATE versions SET status = 'refused', reason = ? WHERE id = ?", reason, target.version); err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec("UPDATE versions SET status = 'active' WHERE id = ?", previous); err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec("UPDATE variables SET active_version = ?, refused_version = ?, changed_at = ? WHERE id = ?", previous, target.version, s.now(), target.variable); err != nil {
+			return false, err
 		}
 	}
 	if err := s.auditNames(tx, env, name, "Refus", names, reason); err != nil {

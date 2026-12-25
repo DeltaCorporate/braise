@@ -182,31 +182,41 @@ func (s *Server) vaultRoutes(user, coded register) {
 			return nil, err
 		}
 		in, err := read[struct {
+			App     int64         `json:"app"` // 0 for the globals, here and below
 			Changes []core.Change `json:"changes"`
 			When    core.When     `json:"when"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.core.Apply(name, id, in.Changes, in.When)
+		return nil, s.core.Apply(name, id, in.App, in.Changes, in.When)
 	})
 	user("POST /api/envs/{id}/plan", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return nil, err
 		}
-		when, err := read[core.When](r)
+		in, err := read[struct {
+			App int64 `json:"app"`
+			core.When
+		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.core.MovePlan(name, id, when)
+		return nil, s.core.MovePlan(name, id, in.App, in.When)
 	})
 	user("POST /api/envs/{id}/plan/cancel", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.core.CancelPlan(name, id)
+		in, err := read[struct {
+			App int64 `json:"app"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.core.CancelPlan(name, id, in.App)
 	})
 	user("POST /api/envs/{id}/import/preview", func(r *http.Request, _ auth.Session, _ string) (any, error) {
 		id, err := pathID(r)
@@ -214,12 +224,13 @@ func (s *Server) vaultRoutes(user, coded register) {
 			return nil, err
 		}
 		in, err := read[struct {
+			App  int64  `json:"app"`
 			Text string `json:"text"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return s.core.Preview(id, in.Text)
+		return s.core.Preview(id, in.App, in.Text)
 	})
 	user("POST /api/envs/{id}/import", func(r *http.Request, _ auth.Session, name string) (any, error) {
 		id, err := pathID(r)
@@ -227,6 +238,7 @@ func (s *Server) vaultRoutes(user, coded register) {
 			return nil, err
 		}
 		in, err := read[struct {
+			App  int64     `json:"app"`
 			Text string    `json:"text"`
 			Hot  []string  `json:"hot"`
 			When core.When `json:"when"`
@@ -234,15 +246,25 @@ func (s *Server) vaultRoutes(user, coded register) {
 		if err != nil {
 			return nil, err
 		}
-		n, err := s.core.Import(name, id, in.Text, in.Hot, in.When)
+		n, err := s.core.Import(name, id, in.App, in.Text, in.Hot, in.When)
 		return map[string]any{"count": n}, err
 	})
 	coded("POST /api/envs/{id}/export", func(r *http.Request, sess auth.Session, name string) (any, error) {
-		id, err := s.confirmed(r, sess)
+		id, err := pathID(r)
 		if err != nil {
 			return nil, err
 		}
-		text, err := s.core.Export(name, id)
+		in, err := read[struct {
+			App  int64  `json:"app"`
+			Code string `json:"code"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.auth.Confirm(sess, in.Code); err != nil {
+			return nil, err
+		}
+		text, err := s.core.Export(name, id, in.App)
 		return map[string]any{"text": text}, err
 	})
 
@@ -252,6 +274,20 @@ func (s *Server) vaultRoutes(user, coded register) {
 			return nil, err
 		}
 		return s.core.History(id)
+	})
+	user("POST /api/variables/{id}/move", func(r *http.Request, _ auth.Session, name string) (any, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, err
+		}
+		in, err := read[struct {
+			App  int64     `json:"app"` // where it goes
+			When core.When `json:"when"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.core.Move(name, id, in.App, in.When)
 	})
 	coded("POST /api/variables/{id}/reveal", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		id, err := pathID(r)
@@ -271,7 +307,7 @@ func (s *Server) vaultRoutes(user, coded register) {
 		return s.core.Reveal(name, id, in.Version)
 	})
 
-	// A token reads every value of its environment: handing one out needs the second factor,
+	// A token reads the globals of its environment and the variables of its application: handing one out needs the second factor,
 	// otherwise a stolen session would get around it.
 	coded("POST /api/envs/{id}/apps", func(r *http.Request, sess auth.Session, name string) (any, error) {
 		id, err := pathID(r)

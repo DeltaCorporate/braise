@@ -148,7 +148,7 @@ func (f *fixture) settle(done func() bool) {
 
 func TestStateNeverClaimsTooMuch(t *testing.T) {
 	f := setup(t)
-	f.ok(f.Apply("me", f.env, []Change{set("LOG_LEVEL", "info", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("LOG_LEVEL", "info", true)}, When{}))
 	f.expect("LOG_LEVEL", Saved)
 
 	app := f.app("api")
@@ -156,7 +156,7 @@ func TestStateNeverClaimsTooMuch(t *testing.T) {
 	f.boot(app)
 	f.expect("LOG_LEVEL", Applied)
 
-	f.ok(f.Apply("me", f.env, []Change{set("LOG_LEVEL", "debug", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("LOG_LEVEL", "debug", true)}, When{}))
 	f.expect("LOG_LEVEL", Working)
 	v := f.state(app).Vars
 	f.ok(f.Report(app, proto.Up{Kind: proto.Delivered, Versions: ids(v)}))
@@ -172,14 +172,14 @@ func TestStateNeverClaimsTooMuch(t *testing.T) {
 func TestPlannedRestartGroupsChanges(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false), set("B", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false), set("B", "1", false)}, When{Now: true}))
 	f.boot(app)
 
-	f.want(f.Apply("me", f.env, []Change{set("A", "2", false)}, When{}), fault.Invalid)
-	f.want(f.Apply("me", f.env, []Change{set("A", "2", false)}, When{At: start.UnixMilli()}), fault.Invalid)
+	f.want(f.Apply("me", f.env, 0, []Change{set("A", "2", false)}, When{}), fault.Invalid)
+	f.want(f.Apply("me", f.env, 0, []Change{set("A", "2", false)}, When{At: start.UnixMilli()}), fault.Invalid)
 	at := start.Add(8 * time.Hour)
-	f.ok(f.Apply("me", f.env, []Change{set("A", "2", false)}, When{At: at.UnixMilli()}))
-	f.ok(f.Apply("me", f.env, []Change{set("B", "2", false)}, When{})) // joins
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "2", false)}, When{At: at.UnixMilli()}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("B", "2", false)}, When{})) // joins
 	f.expect("A", Waiting)
 
 	s := f.state(app)
@@ -191,7 +191,7 @@ func TestPlannedRestartGroupsChanges(t *testing.T) {
 	}
 
 	later := at.Add(time.Hour)
-	f.ok(f.MovePlan("me", f.env, When{At: later.UnixMilli()}))
+	f.ok(f.MovePlan("me", f.env, 0, When{At: later.UnixMilli()}))
 	f.clock.Set(later.Add(-time.Second))
 	f.expect("A", Waiting)
 	f.clock.Set(later)
@@ -208,11 +208,11 @@ func TestPlannedRestartGroupsChanges(t *testing.T) {
 func TestCancelPlan(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{Now: true}))
 	f.boot(app)
-	f.want(f.CancelPlan("me", f.env), fault.Conflict)
-	f.ok(f.Apply("me", f.env, []Change{set("A", "2", false), set("NEW", "x", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
-	f.ok(f.CancelPlan("me", f.env))
+	f.want(f.CancelPlan("me", f.env, 0), fault.Conflict)
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "2", false), set("NEW", "x", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.ok(f.CancelPlan("me", f.env, 0))
 	f.expect("A", Applied)
 	if v := f.variable("NEW"); v.ID != 0 {
 		t.Fatal("a variable that never existed must disappear", v)
@@ -220,15 +220,15 @@ func TestCancelPlan(t *testing.T) {
 	if s := f.state(app); s.Plan != nil {
 		t.Fatal("plan left")
 	}
-	f.want(f.MovePlan("me", f.env, When{Now: true}), fault.Conflict)
+	f.want(f.MovePlan("me", f.env, 0, When{Now: true}), fault.Conflict)
 }
 
 func TestLiveChangeReplacesThePlannedOne(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "2", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "3", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "2", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "3", true)}, When{}))
 	s := f.state(app)
 	if s.Plan != nil || values(s.Vars)["A"] != "3" || !s.Vars[0].Hot {
 		t.Fatalf("%+v", s)
@@ -238,7 +238,7 @@ func TestLiveChangeReplacesThePlannedOne(t *testing.T) {
 func TestPlanSurvivesADownServer(t *testing.T) {
 	f := setup(t)
 	f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
 	f.Close() // the timer is gone, as in a crash
 	f.clock.Advance(3 * time.Hour)
 	again := New(f.db, f.clock, f.events)
@@ -250,11 +250,11 @@ func TestPlanSurvivesADownServer(t *testing.T) {
 func TestRefusalRestoresTheOldValueEverywhere(t *testing.T) {
 	f := setup(t)
 	api, worker := f.app("api"), f.app("worker")
-	f.ok(f.Apply("me", f.env, []Change{set("TIMEOUT", "5000", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("TIMEOUT", "5000", true)}, When{}))
 	f.boot(api)
 	f.boot(worker)
 	good := f.state(api).Vars[0].Version
-	f.ok(f.Apply("me", f.env, []Change{set("TIMEOUT", "10", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("TIMEOUT", "10", true)}, When{}))
 	bad := f.state(api).Vars[0].Version
 	f.ok(f.Report(worker, proto.Up{Kind: proto.Confirmed, Versions: []int64{bad}}))
 	f.ok(f.Report(api, proto.Up{Kind: proto.Rejected, Versions: []int64{bad}, Reason: "Entre 100 et 30 000 ms.\n\x1b[31m"}))
@@ -268,7 +268,7 @@ func TestRefusalRestoresTheOldValueEverywhere(t *testing.T) {
 		}
 	}
 	// The next change clears the refusal.
-	f.ok(f.Apply("me", f.env, []Change{set("TIMEOUT", "200", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("TIMEOUT", "200", true)}, When{}))
 	f.expect("TIMEOUT", Working)
 	history, err := f.History(v.ID)
 	f.ok(err)
@@ -281,7 +281,7 @@ func TestRefusedNewVariableIsNotSent(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
 	f.boot(app)
-	f.ok(f.Apply("me", f.env, []Change{set("NEW", "x", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("NEW", "x", false)}, When{Now: true}))
 	f.ok(f.Report(app, proto.Up{Kind: proto.Rejected, Versions: ids(f.state(app).Vars)}))
 	f.expect("NEW", Refused)
 	if n := len(f.state(app).Vars); n != 0 {
@@ -292,8 +292,8 @@ func TestRefusedNewVariableIsNotSent(t *testing.T) {
 func TestLateRefusalLeavesTheOthersAlone(t *testing.T) {
 	f := setup(t)
 	api, worker := f.app("api"), f.app("worker")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "2", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "2", false)}, When{Now: true}))
 	f.boot(api)
 	f.clock.Advance(11 * time.Minute)
 	v := f.state(worker).Vars
@@ -311,10 +311,10 @@ func TestLateRefusalLeavesTheOthersAlone(t *testing.T) {
 func TestRefusalOfAReplacedVersion(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "good", true)}, When{}))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "bad1", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "good", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "bad1", true)}, When{}))
 	bad1 := f.state(app).Vars[0].Version
-	f.ok(f.Apply("me", f.env, []Change{set("A", "bad2", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "bad2", true)}, When{}))
 	bad2 := f.state(app).Vars[0].Version
 	f.ok(f.Report(app, proto.Up{Kind: proto.Rejected, Versions: []int64{bad1}}))
 	f.ok(f.Report(app, proto.Up{Kind: proto.Rejected, Versions: []int64{bad2}}))
@@ -326,7 +326,7 @@ func TestRefusalOfAReplacedVersion(t *testing.T) {
 func TestLauncherSlightlyAhead(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
 	plan := f.state(app).Plan.Vars
 	// Far too early: ignored, the plan stays.
 	f.ok(f.Report(app, proto.Up{Kind: proto.Started, Versions: ids(plan)}))
@@ -339,10 +339,10 @@ func TestLauncherSlightlyAhead(t *testing.T) {
 func TestDelete(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", true), set("B", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", true), set("B", "1", false)}, When{Now: true}))
 	f.boot(app)
-	f.want(f.Apply("me", f.env, []Change{{Name: "NOPE", Delete: true}}, When{}), fault.NotFound)
-	f.ok(f.Apply("me", f.env, []Change{{Name: "A", Delete: true, Hot: true}, {Name: "B", Delete: true}}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.want(f.Apply("me", f.env, 0, []Change{{Name: "NOPE", Delete: true}}, When{}), fault.NotFound)
+	f.ok(f.Apply("me", f.env, 0, []Change{{Name: "A", Delete: true, Hot: true}, {Name: "B", Delete: true}}, When{At: start.Add(time.Hour).UnixMilli()}))
 	if v := f.variable("A"); v.ID != 0 {
 		t.Fatal("A must be gone")
 	}
@@ -358,9 +358,9 @@ func TestDelete(t *testing.T) {
 func TestRefusedRemovalComesBack(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{Now: true}))
 	f.boot(app)
-	f.ok(f.Apply("me", f.env, []Change{{Name: "A", Delete: true}}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{{Name: "A", Delete: true}}, When{Now: true}))
 	f.ok(f.Report(app, proto.Up{Kind: proto.Rejected, Versions: ids(f.state(app).Vars), Reason: "exit 1"}))
 	f.expect("A", Refused)
 	if values(f.state(app).Vars)["A"] != "1" {
@@ -370,9 +370,9 @@ func TestRefusedRemovalComesBack(t *testing.T) {
 
 func TestOnlyDescriptionOrType(t *testing.T) {
 	f := setup(t)
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", false)}, When{Now: true}))
 	d := "What it does"
-	f.ok(f.Apply("me", f.env, []Change{{Name: "A", Hot: true, Description: &d}}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{{Name: "A", Hot: true, Description: &d}}, When{}))
 	v := f.variable("A")
 	if !v.Hot || v.Description != d {
 		t.Fatalf("%+v", v)
@@ -386,12 +386,12 @@ func TestOnlyDescriptionOrType(t *testing.T) {
 func TestValidation(t *testing.T) {
 	f := setup(t)
 	for _, name := range []string{"", "1A", "A B", "A-B", "BRAISE_TOKEN", "braise_x", strings.Repeat("A", 200)} {
-		f.want(f.Apply("me", f.env, []Change{set(name, "x", true)}, When{}), fault.Invalid)
+		f.want(f.Apply("me", f.env, 0, []Change{set(name, "x", true)}, When{}), fault.Invalid)
 	}
-	f.want(f.Apply("me", f.env, []Change{set("A", strings.Repeat("x", maxValue+1), true)}, When{}), fault.Invalid)
-	f.want(f.Apply("me", f.env, []Change{set("A", "a\x00b", true)}, When{}), fault.Invalid)
-	f.want(f.Apply("me", f.env, []Change{set("A", "1", true), set("A", "2", true)}, When{}), fault.Invalid)
-	f.want(f.Apply("me", 999, []Change{set("A", "1", true)}, When{}), fault.NotFound)
+	f.want(f.Apply("me", f.env, 0, []Change{set("A", strings.Repeat("x", maxValue+1), true)}, When{}), fault.Invalid)
+	f.want(f.Apply("me", f.env, 0, []Change{set("A", "a\x00b", true)}, When{}), fault.Invalid)
+	f.want(f.Apply("me", f.env, 0, []Change{set("A", "1", true), set("A", "2", true)}, When{}), fault.Invalid)
+	f.want(f.Apply("me", 999, 0, []Change{set("A", "1", true)}, When{}), fault.NotFound)
 	_, _, err := f.CreateProject("me", "atlas")
 	f.want(err, fault.Conflict)
 	_, _, err = f.CreateProject("me", "<b>")
@@ -436,8 +436,8 @@ func TestOneTokenOneEnvironment(t *testing.T) {
 	f := setup(t)
 	_, other, err := f.CreateProject("me", "Sillage")
 	f.ok(err)
-	f.ok(f.Apply("me", f.env, []Change{set("A", "atlas", true)}, When{}))
-	f.ok(f.Apply("me", other, []Change{set("A", "sillage", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "atlas", true)}, When{}))
+	f.ok(f.Apply("me", other, 0, []Change{set("A", "sillage", true)}, When{}))
 	app := f.app("api")
 	s := f.state(app)
 	if len(s.Vars) != 1 || s.Vars[0].Value != "atlas" {
@@ -455,9 +455,9 @@ func TestOneTokenOneEnvironment(t *testing.T) {
 func TestImport(t *testing.T) {
 	f := setup(t)
 	f.app("api")
-	f.ok(f.Apply("me", f.env, []Change{set("SAME", "1", true), set("OLD", "1", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("SAME", "1", true), set("OLD", "1", true)}, When{}))
 	text := "SAME=1\nOLD=2\nNEW=3\nLIVE=4\nBROKEN LINE\nBRAISE_X=1\nNEW=5\n"
-	rows, err := f.Preview(f.env, text)
+	rows, err := f.Preview(f.env, 0, text)
 	f.ok(err)
 	var got []string
 	for _, r := range rows {
@@ -470,7 +470,7 @@ func TestImport(t *testing.T) {
 	if v := f.variable("NEW"); v.ID != 0 {
 		t.Fatal("a preview writes nothing")
 	}
-	n, err := f.Import("me", f.env, text, []string{"OLD", "LIVE"}, When{At: start.Add(time.Hour).UnixMilli()})
+	n, err := f.Import("me", f.env, 0, text, []string{"OLD", "LIVE"}, When{At: start.Add(time.Hour).UnixMilli()})
 	f.ok(err)
 	if n != 3 {
 		t.Fatal(n)
@@ -481,8 +481,8 @@ func TestImport(t *testing.T) {
 
 func TestRevealExportHistoryAreLogged(t *testing.T) {
 	f := setup(t)
-	f.ok(f.Apply("me", f.env, []Change{set("A", "one two", true)}, When{}))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "three", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "one two", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "three", true)}, When{}))
 	id := f.variable("A").ID
 	h, _ := f.History(id)
 	r, err := f.Reveal("me", id, h[1].ID)
@@ -492,7 +492,7 @@ func TestRevealExportHistoryAreLogged(t *testing.T) {
 	}
 	_, err = f.Reveal("me", id, 9999)
 	f.want(err, fault.NotFound)
-	text, err := f.Export("me", f.env)
+	text, err := f.Export("me", f.env, 0)
 	f.ok(err)
 	if text != "A=three\n" {
 		t.Fatalf("%q", text)
@@ -511,12 +511,12 @@ func TestAuditNeverHoldsAValue(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
 	const secret = "fake-9f3b1c"
-	f.ok(f.Apply("me", f.env, []Change{set("A", secret, false)}, When{Now: true}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", secret, false)}, When{Now: true}))
 	f.boot(app)
-	f.Import("me", f.env, "B='"+secret+"'\n"+secret+"\n", nil, When{Now: true})
-	f.Export("me", f.env)
+	f.Import("me", f.env, 0, "B='"+secret+"'\n"+secret+"\n", nil, When{Now: true})
+	f.Export("me", f.env, 0)
 	f.Reveal("me", f.variable("A").ID, 0)
-	err := f.Apply("me", f.env, []Change{set("A", secret+"\x00", false)}, When{Now: true})
+	err := f.Apply("me", f.env, 0, []Change{set("A", secret+"\x00", false)}, When{Now: true})
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestAuditNeverHoldsAValue(t *testing.T) {
 func TestHistoryIsPruned(t *testing.T) {
 	f := setup(t)
 	for i := range keptVersions + 15 {
-		f.ok(f.Apply("me", f.env, []Change{set("A", strings.Repeat("x", i+1), true)}, When{}))
+		f.ok(f.Apply("me", f.env, 0, []Change{set("A", strings.Repeat("x", i+1), true)}, When{}))
 	}
 	h, _ := f.History(f.variable("A").ID)
 	if len(h) != keptVersions {
@@ -543,7 +543,7 @@ func TestDeleteProject(t *testing.T) {
 	id, token, err := f.AddApp("me", f.env, "api")
 	f.ok(err)
 	f.tokens[id] = token
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", true), set("B", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", true), set("B", "1", false)}, When{At: start.Add(time.Hour).UnixMilli()}))
 	f.boot(id)
 	o, err := f.Overview()
 	f.ok(err)
@@ -568,7 +568,7 @@ func TestEtag(t *testing.T) {
 	if s, _, _ := f.StateFor(app, f.tokens[app], etag); s != nil {
 		t.Fatal("nothing new to send")
 	}
-	f.ok(f.Apply("me", f.env, []Change{set("A", "1", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "1", true)}, When{}))
 	if s, _, _ := f.StateFor(app, f.tokens[app], etag); s == nil {
 		t.Fatal("a change must be sent")
 	}
@@ -578,7 +578,7 @@ func TestARevokedTokenReadsNothing(t *testing.T) {
 	f := setup(t)
 	app := f.app("api")
 	f.ok(f.RevokeToken("me", app))
-	f.ok(f.Apply("me", f.env, []Change{set("A", "new-fake-secret", true)}, When{}))
+	f.ok(f.Apply("me", f.env, 0, []Change{set("A", "new-fake-secret", true)}, When{}))
 	s, _, err := f.StateFor(app, f.tokens[app], "")
 	f.want(err, proto.TokenRevoked)
 	if s != nil {

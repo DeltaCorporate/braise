@@ -10,6 +10,7 @@ import type { Account, App, AuditEntry, Backups, EnvSummary, Environment, Projec
 import { Btn, CodeField, Entry, Field, Form, Note, PageHead, Panel, useAction, useNow } from "../ui";
 import { Qr } from "./gate";
 import { openNewProject } from "./project";
+import { plans } from "../table";
 import { openEdit, openSchedule } from "./variables";
 
 /** Opens an environment, then does something in it. */
@@ -33,7 +34,7 @@ export function HomePage() {
     const label = `${p.name} · ${e.name}`;
     for (const r of e.refused ?? []) {
       issues.push(
-        <Entry key={"r" + r.id} title={<><Icon n="circle-alert" /> {r.name} refusée</>} sub={`${label} · ${r.reason}`}>
+        <Entry key={"r" + r.id} title={<><Icon n="circle-alert" /> {r.name} refusée</>} sub={`${label}${r.app ? ` · ${r.app}` : ""} · ${r.reason}`}>
           <Btn onClick={() => enter(e.id, (env) => openEdit(env.variables.find((v) => v.id === r.id)))}>Examiner</Btn>
         </Entry>,
       );
@@ -46,10 +47,10 @@ export function HomePage() {
         </Entry>,
       );
     }
-    if (e.planAt && e.pending) {
+    for (const r of plans(e)) {
       later.push(
-        <Entry key={"p" + e.id} title={<><Icon n="clock-3" /> {planLabel(e.planAt, now)} · {label}</>} sub={`${count(e.pending, "modification")} en attente`}>
-          <Btn onClick={() => enter(e.id, openSchedule)}>Gérer</Btn>
+        <Entry key={`p${e.id}-${r.app}`} title={<><Icon n="clock-3" /> {planLabel(r.at, now)} · {label}</>} sub={`${r.appName ? `${r.appName} seulement · ` : ""}${count(r.count, "modification")} en attente`}>
+          <Btn onClick={() => enter(e.id, () => openSchedule(r.app))}>Gérer</Btn>
         </Entry>,
       );
     }
@@ -174,7 +175,7 @@ function AppCard({ app, now }: { app: App; now: number }) {
           Copier
         </Btn>
       </div>
-      {!app.revoked && <Entry title="Variables" sub={sums.join(" · ") || "Aucune variable"} />}
+      {!app.revoked && <Entry title="Variables" sub={[...sums, app.own > 0 && `dont ${app.own} ${app.own > 1 ? "propres" : "propre"} à elle`].filter(Boolean).join(" · ") || "Aucune variable"} />}
       <Entry title={app.revoked ? "Jeton révoqué" : "Jeton · ••••••••"} sub={app.revoked ? "L’application ne peut plus lire ses variables." : `Créé ${agoInline(app.tokenAt, now)}. Visible uniquement à sa création.`}>
         <div class="lineup">
           {!app.revoked && <Btn onClick={() => openRevoke(app)}>Révoquer</Btn>}
@@ -201,7 +202,7 @@ function openToken(app?: App): void {
     >
       {app ? <Note>Le jeton actuel de {app.name} ne marchera plus. L’application continue de tourner, mais il lui faudra le nouveau jeton pour recevoir la suite.</Note> : <Field label="Nom du service" name="name" class="mono" required maxLength={40} pattern="[a-z][a-z0-9\-]{1,39}" title="Des minuscules, des chiffres et des tirets" placeholder="atlas-api" />}
       <CodeField />
-      <Note>Le jeton donne accès à toutes les variables de {env.name}. Il ne sera affiché qu’une fois.</Note>
+      <Note>Le jeton donne accès aux variables globales de {env.name} et à celles de cette application. Il ne sera affiché qu’une fois.</Note>
     </Form>,
   );
 }
@@ -258,7 +259,12 @@ const openRemoveApp = (app: App) =>
         await refresh();
       }}
     >
-      <Note>Son jeton est révoqué et elle disparaît de la liste. Les variables ne changent pas.</Note>
+      <Note>Son jeton est révoqué et elle disparaît de la liste. Les variables globales ne changent pas.</Note>
+      {app.own > 0 && (
+        <div class="problem">
+          <Icon n="circle-alert" /> {app.own > 1 ? `Ses ${app.own} variables propres seront effacées` : "Sa variable propre sera effacée"}. Rends globale d’abord ce que tu veux garder.
+        </div>
+      )}
     </Form>,
   );
 

@@ -2,7 +2,7 @@
 import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useReducer } from "preact/hooks";
 import { count } from "./format";
-import { follow, type Outcome } from "./table";
+import { follow, keyOf, labelOf, nameOf, receivers, type Outcome } from "./table";
 import type { Environment, Project, Session } from "./types";
 
 export type Page = "accueil" | "projet" | "applications" | "journal" | "reglages";
@@ -132,10 +132,10 @@ export async function loadSession(): Promise<void> {
 
 const awaited = new Map<number, Set<string>>();
 
-/** Announces the result of these names once the applications have answered. */
-export function expect(env: number, names: string[]): void {
+/** Announces the result of these variables, by key, once the applications have answered. */
+export function expect(env: number, keys: string[]): void {
   const set = awaited.get(env) ?? new Set();
-  for (const n of names) set.add(n);
+  for (const k of keys) set.add(k);
   awaited.set(env, set);
 }
 
@@ -168,10 +168,10 @@ function conclude(env: Environment, before: Environment | undefined, patient: bo
 function announce(o: Outcome, env: Environment): void {
   const refused = o.refused[0];
   if (refused) {
-    say(`${refused.name} refusée. ${sentence(refused.reason)} L’ancienne valeur a été rétablie.`);
+    say(`${labelOf(refused)} refusée. ${sentence(refused.reason)} L’ancienne valeur a été rétablie.`);
     return;
   }
-  const done = [...o.applied.map((v) => v.name), ...o.removed];
+  const done = [...o.applied.map(labelOf), ...o.removed.map(nameOf)];
   if (o.delivered.length) {
     const [first] = o.delivered;
     say(
@@ -180,16 +180,16 @@ function announce(o: Outcome, env: Environment): void {
         : `${count(o.delivered.length, "variable")} transmises. L’application n’a pas dit qu’elle les a relues.`,
     );
   } else if (done.length) {
-    const apps = env.apps.filter((a) => !a.revoked).length;
+    const apps = new Set([...o.applied.flatMap((v) => v.apps.map((a) => a.app)), ...o.removed.flatMap((k) => receivers(env, parseInt(k)).map((a) => a.name))]).size;
     receipt(
       done.length === 1 ? `${done[0]} · ${o.removed.length ? "Supprimée" : "Appliquée"}` : `${done.length} variables · Appliquées`,
       apps ? `${count(apps, "application")} sur ${apps} · Confirmation reçue` : "Aucune application branchée",
     );
   } else if (o.saved.length) {
-    say("Enregistré. Aucune application n’est branchée à cet environnement.");
+    say("Enregistré. Aucune application ne reçoit cette variable pour l’instant.");
   }
   if (o.applied.length) {
-    update({ flash: new Set(o.applied.map((v) => v.name)) });
+    update({ flash: new Set(o.applied.map(keyOf)) });
     setTimeout(() => update({ flash: new Set() }), 3000);
   }
 }

@@ -10,6 +10,13 @@ export interface AppStatus {
 
 export interface Variable {
   id: number;
+  /** The application it belongs to, 0 for a global one. */
+  app: number;
+  appName?: string;
+  /** A global one has the same name: this one wins. */
+  overrides?: boolean;
+  /** Applications that have their own instead of this global one. */
+  hiddenFor?: string[];
   name: string;
   description: string;
   hot: boolean;
@@ -35,6 +42,10 @@ export interface App {
   working: number;
   refused: number;
   waiting: number;
+  /** Variables of its own, the restart planned for them, and how many wait for it. */
+  own: number;
+  planAt?: number;
+  pending: number;
 }
 
 export interface Environment {
@@ -54,7 +65,7 @@ export interface EnvSummary {
   pending: number;
   variables: number;
   apps: App[];
-  refused: { id: number; name: string; reason: string }[] | null;
+  refused: { id: number; name: string; app?: string; reason: string }[] | null;
 }
 
 export interface Project {
@@ -107,6 +118,7 @@ export interface ImportRow {
   status: "new" | "changed" | "same" | "unreadable" | "duplicate" | "reserved";
   hot: boolean;
   reference?: boolean;
+  overrides?: boolean;
 }
 
 export interface AuditEntry {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/DeltaCorporate/braise/internal/envfile"
 	"github.com/DeltaCorporate/braise/internal/fault"
-	"github.com/DeltaCorporate/braise/internal/store"
 )
 
 // States of a variable.
@@ -31,6 +30,10 @@ type AppStatus struct {
 // Variable is a line of the table. It never holds the value.
 type Variable struct {
 	ID          int64       `json:"id"`
+	App         int64       `json:"app"` // the application it belongs to, 0 for a global one
+	AppName     string      `json:"appName,omitempty"`
+	Overrides   bool        `json:"overrides,omitempty"` // a global one has the same name
+	HiddenFor   []string    `json:"hiddenFor,omitempty"` // applications that have their own
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
 	Hot         bool        `json:"hot"`
@@ -57,6 +60,9 @@ type App struct {
 	Working   int    `json:"working"`
 	Refused   int    `json:"refused"`
 	Waiting   int    `json:"waiting"`
+	Own       int    `json:"own"`              // variables of its own
+	PlanAt    int64  `json:"planAt,omitempty"` // restart planned for them
+	Pending   int    `json:"pending"`          // how many wait for it
 }
 
 // Environment is everything the project page shows.
@@ -74,13 +80,14 @@ type Environment struct {
 type EnvSummary struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
-	PlanAt    int64  `json:"planAt,omitempty"`
-	Pending   int    `json:"pending"`
+	PlanAt    int64  `json:"planAt,omitempty"` // of the globals, each application has its own
+	Pending   int    `json:"pending"`          // globals waiting for it
 	Variables int    `json:"variables"`
 	Apps      []App  `json:"apps"`
 	Refused   []struct {
 		ID     int64  `json:"id"`
 		Name   string `json:"name"`
+		App    string `json:"app,omitempty"`
 		Reason string `json:"reason"`
 	} `json:"refused"`
 }
@@ -136,13 +143,16 @@ func (s *Service) Overview() ([]Project, error) {
 		for _, v := range env.Variables {
 			switch v.State {
 			case Waiting:
-				sum.Pending++
+				if v.App == 0 {
+					sum.Pending++
+				}
 			case Refused:
 				sum.Refused = append(sum.Refused, struct {
 					ID     int64  `json:"id"`
 					Name   string `json:"name"`
+					App    string `json:"app,omitempty"`
 					Reason string `json:"reason"`
-				}{v.ID, v.Name, v.Reason})
+				}{v.ID, v.Name, v.AppName, v.Reason})
 			}
 		}
 		last := &out[len(out)-1]
@@ -170,13 +180,13 @@ func (s *Service) Environment(id int64) (*Environment, error) {
 	}
 	env.PlanAt = planAt.Int64
 
-	rows, err := s.db.Query("SELECT id, name, token_hash IS NULL, coalesce(seen_at, 0), coalesce(started_at, 0), token_at, launcher FROM apps WHERE env_id = ? ORDER BY id", id)
+	rows, err := s.db.Query("SELECT id, name, token_hash IS NULL, coalesce(seen_at, 0), coalesce(started_at, 0), token_at, launcher, coalesce(plan_at, 0) FROM apps WHERE env_id = ? ORDER BY id", id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var a App
-		if err := rows.Scan(&a.ID, &a.Name, &a.Revoked, &a.SeenAt, &a.StartedAt, &a.TokenAt, &a.Launcher); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Revoked, &a.SeenAt, &a.StartedAt, &a.TokenAt, &a.Launcher, &a.PlanAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -226,7 +236,34 @@ func (s *Service) Environment(id int64) (*Environment, error) {
 		return nil, err
 	}
 
-	rows, err = s.db.Query(`SELECT v.id, v.name, v.description, v.hot, v.changed_at, coalesce(v.active_version, 0), a.value IS NOT NULL,
+	own := map[string]map[int64]bool{} // by name, the applications that have their own value
+	global := map[string]bool{}
+	rows, err = s.db.Query("SELECT coalesce(v.app_id, 0), v.name FROM variables v JOIN versions a ON a.id = v.active_version WHERE v.env_id = ? AND a.value IS NOT NULL", id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var app int64
+		var name string
+		if err := rows.Scan(&app, &name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		switch {
+		case app == 0:
+			global[name] = true
+		case own[name] == nil:
+			own[name] = map[int64]bool{app: true}
+		default:
+			own[name][app] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = s.db.Query(`SELECT v.id, coalesce(v.app_id, 0), v.name, v.description, v.hot, v.changed_at, coalesce(v.active_version, 0), coalesce(a.wire, a.id, 0), a.value IS NOT NULL,
 		v.pending_version IS NOT NULL, v.pending_version IS NOT NULL AND p.value IS NULL, v.refused_version IS NOT NULL, coalesce(r.reason, '')
 		FROM variables v LEFT JOIN versions a ON a.id = v.active_version LEFT JOIN versions p ON p.id = v.pending_version LEFT JOIN versions r ON r.id = v.refused_version
 		WHERE v.env_id = ? AND (a.value IS NOT NULL OR v.pending_version IS NOT NULL OR v.refused_version IS NOT NULL)
@@ -237,10 +274,10 @@ func (s *Service) Environment(id int64) (*Environment, error) {
 	defer rows.Close()
 	for rows.Next() {
 		v := Variable{Apps: []AppStatus{}}
-		var active int64
+		var active, wire int64
 		var pending, refused bool
 		var reason string
-		if err := rows.Scan(&v.ID, &v.Name, &v.Description, &v.Hot, &v.ChangedAt, &active, &v.HasValue, &pending, &v.Removing, &refused, &reason); err != nil {
+		if err := rows.Scan(&v.ID, &v.App, &v.Name, &v.Description, &v.Hot, &v.ChangedAt, &active, &wire, &v.HasValue, &pending, &v.Removing, &refused, &reason); err != nil {
 			return nil, err
 		}
 		if pending {
@@ -250,6 +287,20 @@ func (s *Service) Environment(id int64) (*Environment, error) {
 		rank := map[string]int{Saved: 0, Applied: 1, Delivered: 2, Working: 3, Refused: 4}
 		for i := range env.Apps {
 			a := &env.Apps[i]
+			if v.App == a.ID {
+				v.AppName, v.Overrides = a.Name, global[v.Name]
+				a.Own++
+				if pending {
+					a.Pending++
+				}
+			}
+			if v.App != 0 && v.App != a.ID {
+				continue
+			}
+			if v.App == 0 && own[v.Name][a.ID] {
+				v.HiddenFor = append(v.HiddenFor, a.Name)
+				continue
+			}
 			if a.Revoked || !v.HasValue {
 				continue
 			}
@@ -260,10 +311,10 @@ func (s *Service) Environment(id int64) (*Environment, error) {
 			case no:
 				status.State, status.Reason = Refused, why
 				a.Refused++
-			case it.version == active && it.confirmed:
+			case it.version == wire && it.confirmed:
 				status.State = Applied
 				a.Applied++
-			case it.version == active:
+			case it.version == wire:
 				status.State = Delivered
 				a.Delivered++
 			default:
@@ -310,9 +361,11 @@ func (s *Service) Reveal(actor string, id, other int64) (*Revealed, error) {
 	err := s.db.Tx(func(tx *sql.Tx) error {
 		var v variable
 		var env int64
+		var owner level
 		var planAt sql.NullInt64
-		err := tx.QueryRow("SELECT v.id, v.name, v.active_version, v.pending_version, e.id, e.plan_at FROM variables v JOIN environments e ON e.id = v.env_id WHERE v.id = ?", id).
-			Scan(&v.id, &out.Name, &v.active, &v.pending, &env, &planAt)
+		err := tx.QueryRow(`SELECT v.id, v.name, v.active_version, v.pending_version, e.id, CASE WHEN v.app_id IS NULL THEN e.plan_at ELSE a.plan_at END, coalesce(a.name, '')
+			FROM variables v JOIN environments e ON e.id = v.env_id LEFT JOIN apps a ON a.id = v.app_id WHERE v.id = ?`, id).
+			Scan(&v.id, &out.Name, &v.active, &v.pending, &env, &planAt, &owner.name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNoVariable
 		}
@@ -343,7 +396,10 @@ func (s *Service) Reveal(actor string, id, other int64) (*Revealed, error) {
 			}
 			out.OtherGone = out.Other == nil
 		}
-		return s.audit(tx, env, actor, "Lecture", out.Name, "")
+		if owner.name != "" {
+			owner.app = -1 // named, that is all tag needs
+		}
+		return s.audit(tx, env, actor, "Lecture", owner.tag(out.Name), "")
 	})
 	if err != nil {
 		return nil, err
@@ -391,24 +447,24 @@ type ImportRow struct {
 	Status    string `json:"status"` // new, changed, same, unreadable, duplicate, reserved
 	Hot       bool   `json:"hot"`
 	Reference bool   `json:"reference,omitempty"`
+	Overrides bool   `json:"overrides,omitempty"` // new for the application, and a global one has this name
 }
 
 const maxImport = 256 * 1024
 
-// Preview compares a .env text with the environment, without writing anything.
-func (s *Service) Preview(env int64, text string) ([]ImportRow, error) {
-	rows, _, err := s.preview(env, text)
+// Preview compares a .env text with one level of the environment, without writing anything.
+func (s *Service) Preview(env, app int64, text string) ([]ImportRow, error) {
+	rows, _, err := s.preview(env, app, text)
 	return rows, err
 }
 
-func (s *Service) preview(env int64, text string) ([]ImportRow, map[string]string, error) {
+func (s *Service) preview(env, app int64, text string) ([]ImportRow, map[string]string, error) {
 	if len(text) > maxImport {
 		return nil, nil, fault.New(fault.Invalid, "Fichier trop volumineux, 256 ko au plus.")
 	}
-	if ok, err := exists(s.db, "SELECT 1 FROM environments WHERE id = ?", env); err != nil {
+	l, err := s.level(s.db, env, app)
+	if err != nil {
 		return nil, nil, err
-	} else if !ok {
-		return nil, nil, errNoEnv
 	}
 	out, values := []ImportRow{}, map[string]string{}
 	for _, e := range envfile.Parse(text) {
@@ -424,7 +480,7 @@ func (s *Service) preview(env int64, text string) ([]ImportRow, map[string]strin
 			}
 		default:
 			var v variable
-			err := s.db.QueryRow("SELECT id, hot, active_version, pending_version FROM variables WHERE env_id = ? AND name = ?", env, e.Name).
+			err := s.db.QueryRow("SELECT id, hot, active_version, pending_version FROM variables WHERE env_id = ? AND app_id IS ? AND name = ?", env, l.owner(), e.Name).
 				Scan(&v.id, &v.hot, &v.active, &v.pending)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, nil, err
@@ -441,6 +497,11 @@ func (s *Service) preview(env int64, text string) ([]ImportRow, map[string]strin
 			switch {
 			case !present:
 				row.Status = "new"
+				if app != 0 {
+					if row.Overrides, err = exists(s.db, "SELECT 1 FROM variables v JOIN versions a ON a.id = v.active_version WHERE v.env_id = ? AND v.app_id IS NULL AND v.name = ? AND a.value IS NOT NULL", env, e.Name); err != nil {
+						return nil, nil, err
+					}
+				}
 			case current == value:
 				row.Status = "same"
 			default:
@@ -456,8 +517,8 @@ func (s *Service) preview(env int64, text string) ([]ImportRow, map[string]strin
 }
 
 // Import saves the new and changed lines of a .env text. hot lists the live ones.
-func (s *Service) Import(actor string, env int64, text string, hot []string, when When) (int, error) {
-	rows, values, err := s.preview(env, text)
+func (s *Service) Import(actor string, env, app int64, text string, hot []string, when When) (int, error) {
+	rows, values, err := s.preview(env, app, text)
 	if err != nil {
 		return 0, err
 	}
@@ -471,40 +532,65 @@ func (s *Service) Import(actor string, env int64, text string, hot []string, whe
 			changes = append(changes, Change{Name: r.Name, Value: &value, Hot: live[r.Name]})
 		}
 	}
-	return len(changes), s.apply(actor, env, changes, when, "Import")
+	return len(changes), s.apply(actor, env, app, changes, when, "Import")
 }
 
-// Export writes the active values as a .env text. The caller has just checked the second factor.
-func (s *Service) Export(actor string, env int64) (string, error) {
+// Export writes the active values as a .env text: the globals, or everything an application
+// receives. The caller has just checked the second factor.
+func (s *Service) Export(actor string, env, app int64) (string, error) {
 	var pairs []envfile.Pair
 	err := s.db.Tx(func(tx *sql.Tx) error {
-		if ok, err := exists(tx, "SELECT 1 FROM environments WHERE id = ?", env); err != nil {
-			return err
-		} else if !ok {
-			return errNoEnv
-		}
-		rows, err := tx.Query("SELECT v.id, v.name, a.id, a.value FROM variables v JOIN versions a ON a.id = v.active_version WHERE v.env_id = ? AND a.value IS NOT NULL ORDER BY v.name", env)
+		l, err := s.level(tx, env, app)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, version int64
-			var name string
-			var sealed []byte
-			if err := rows.Scan(&id, &name, &version, &sealed); err != nil {
-				return err
+		add := func(name string, variable, version int64) error {
+			value, present, err := s.value(tx, variable, sql.NullInt64{Int64: version, Valid: true})
+			if err == nil && present {
+				pairs = append(pairs, envfile.Pair{Name: name, Value: value})
 			}
-			plain, err := s.db.Vault.Open(store.VersionContext(id, version), sealed)
+			return err
+		}
+		if app != 0 {
+			now, _, err := s.received(tx, env, app, sql.NullInt64{})
 			if err != nil {
 				return err
 			}
-			pairs = append(pairs, envfile.Pair{Name: name, Value: string(plain)})
+			for _, p := range now {
+				if c := p.pick(); c.present {
+					if err := add(p.name, c.variable, c.version); err != nil {
+						return err
+					}
+				}
+			}
+			return s.audit(tx, env, actor, "Export", l.tag(plural(len(pairs), "variable")), "")
 		}
+		rows, err := tx.Query("SELECT id, name, active_version FROM variables WHERE env_id = ? AND app_id IS NULL AND active_version IS NOT NULL ORDER BY name", env)
+		if err != nil {
+			return err
+		}
+		type line struct {
+			name              string
+			variable, version int64
+		}
+		var lines []line
+		for rows.Next() {
+			var x line
+			if err := rows.Scan(&x.variable, &x.name, &x.version); err != nil {
+				rows.Close()
+				return err
+			}
+			lines = append(lines, x)
+		}
+		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows.Close()
+		for _, x := range lines {
+			if err := add(x.name, x.variable, x.version); err != nil {
+				return err
+			}
+		}
 		return s.audit(tx, env, actor, "Export", plural(len(pairs), "variable"), "")
 	})
 	return envfile.Format(pairs), err

@@ -385,6 +385,50 @@ func TestLauncherReceivesAndReports(t *testing.T) {
 	}
 }
 
+// What travels to one application, byte by byte: nothing about the variables of another.
+func TestOnlyItsOwnVariablesTravel(t *testing.T) {
+	s := open(t, nil)
+	s.signUp()
+	env := s.project("Atlas")
+	api, apiToken := s.token(env, "api")
+	_, webToken := s.token(env, "web")
+	s.set(env, "SHARED", "for-all", true)
+	web, _, err := s.launcher(webToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer web.CloseNow()
+	receive(t, web)
+	body := map[string]any{"app": api, "changes": []map[string]any{{"name": "HIDDEN_KEY", "value": "hidden-value", "hot": true}}}
+	if a := s.post(fmt.Sprintf("/api/envs/%d/changes", env), body); a.status != 200 {
+		t.Fatal(a.text)
+	}
+	s.set(env, "SHARED", "next", true) // the next thing web hears about
+	_, raw, err := web.Read(t.Context())
+	if err != nil || !strings.Contains(string(raw), "next") || strings.Contains(strings.ToLower(string(raw)), "hidden") {
+		t.Fatal(string(raw), err)
+	}
+	once := func(token string) string {
+		conn, _, err := websocket.Dial(t.Context(), "wss"+strings.TrimPrefix(s.web.URL, "https")+proto.LauncherPath, &websocket.DialOptions{HTTPClient: s.web.Client(),
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, proto.OnceHeader: {"1"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.CloseNow()
+		_, raw, err := conn.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if got := once(webToken); !strings.Contains(got, "SHARED") || strings.Contains(strings.ToLower(got), "hidden") {
+		t.Fatal(got)
+	}
+	if got := once(apiToken); !strings.Contains(got, "SHARED") || !strings.Contains(got, "hidden-value") {
+		t.Fatal(got)
+	}
+}
+
 func TestRevokedTokenIsCutAtOnce(t *testing.T) {
 	s := open(t, nil)
 	s.signUp()
@@ -477,7 +521,7 @@ func TestNoValueLeaks(t *testing.T) {
 	s := open(t, nil)
 	s.signUp()
 	env := s.project("Atlas")
-	_, token := s.token(env, "api")
+	app, token := s.token(env, "api")
 	conn, _, err := s.launcher(token, "")
 	if err != nil {
 		t.Fatal(err)
@@ -497,6 +541,8 @@ func TestNoValueLeaks(t *testing.T) {
 		"no environment": s.post("/api/envs/999/changes", map[string]any{"changes": []map[string]any{{"name": "A", "value": secret}}}),
 		"preview":        s.post(e+"/import/preview", map[string]string{"text": dotenv}),
 		"import":         s.post(e+"/import", map[string]any{"text": dotenv, "hot": []string{"A"}, "when": at}),
+		"own":            s.post(e+"/changes", map[string]any{"app": app, "changes": []map[string]any{{"name": "OWN", "value": secret, "hot": true}}}),
+		"own preview":    s.post(e+"/import/preview", map[string]any{"app": app, "text": dotenv}),
 		"environment":    s.get(e),
 		"projects":       s.get("/api/projects"),
 		"wrong export":   s.post(e+"/export", map[string]string{"code": "000000"}),
@@ -506,6 +552,14 @@ func TestNoValueLeaks(t *testing.T) {
 	json.Unmarshal([]byte(answers["environment"].text), &view)
 	v := fmt.Sprintf("/api/variables/%d", view.Variables[0].ID)
 	answers["history"] = s.get(v + "/versions")
+	for _, x := range view.Variables {
+		if x.Name == "OWN" {
+			answers["move"] = s.post(fmt.Sprintf("/api/variables/%d/move", x.ID), map[string]any{"app": 0})
+			if answers["move"].status != 200 {
+				t.Error(answers["move"].text)
+			}
+		}
+	}
 	answers["wrong reveal"] = s.post(v+"/reveal", map[string]string{"code": "000000"})
 	shown := s.post(v+"/reveal", map[string]string{"code": s.code()})
 	exported := s.post(e+"/export", map[string]string{"code": s.code()})

@@ -108,6 +108,15 @@ secrets:
 
 Le fichier du jeton doit être lisible par l'utilisateur du conteneur. Au démarrage, l'application passe à « Connectée ». Les variables du coffre l'emportent sur celles du conteneur : retire l'ancien `.env` une fois l'import vérifié. Les variables lues pendant la construction de l'image, comme celles d'un front, ne passent pas par Braise.
 
+### Des variables pour toutes, ou pour une seule application
+
+Une variable est **globale** : toutes les applications de l'environnement la reçoivent. Ou elle est **propre à une application** : les autres n'en connaissent ni la valeur, ni le nom. Choisis à la création, ou dans **Ranger les variables pour** quand tu importes un `.env`. Le menu d'une ligne fait passer une variable d'un niveau à l'autre.
+
+- Même nom aux deux niveaux : l'application reçoit la sienne.
+- Changer une variable propre ne redémarre que son application, à son heure à elle.
+- **Rendre globale** donne la valeur à toutes les applications. Après **Réserver**, celles qui l'avaient peuvent encore la connaître : change la valeur si elle est secrète.
+- **Retirer** une application efface aussi ses variables propres.
+
 ### À chaud
 
 Un programme ne voit jamais changer ses variables d'environnement. Pour un changement à chaud, l'application doit relire un petit fichier en mémoire :
