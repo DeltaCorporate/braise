@@ -63,7 +63,7 @@ test("a value that breaks the application is undone", async ({ page, vault }) =>
   await expect(page.locator("#toast")).toContainText("PORT_MODE refusée. L’application s’est arrêtée avec le code 3.");
   await expect.poll(async () => (await alive(app))?.start).toBe("standard");
   await page.getByRole("button", { name: "Accueil" }).click();
-  await expect(page.getByText("PORT_MODE refusée")).toBeVisible();
+  await expect(page.getByText("PORT_MODE refusée", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Examiner" }).click();
   await expect(page.getByRole("dialog")).toContainText("L’ancienne valeur a été rétablie.");
 });
