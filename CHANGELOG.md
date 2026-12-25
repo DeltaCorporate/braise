@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 1.2.0 — 2026-12-25
 
 ### Added
 
@@ -18,6 +18,8 @@ Versions follow [Semantic Versioning](https://semver.org).
 ### Update from 1.1.0 or 1.0.0
 
 Make a backup first: the database is converted when the server starts, and older releases cannot open it any more. All existing variables become globals, so nothing changes until you move some. Launchers 1.0.0 and 1.1.0 keep working: images of applications do not have to be rebuilt.
+
+Then set `BRAISE_VERSION=1.2.0` in `.env` and run `docker compose pull && docker compose up -d --wait`.
 
 ## 1.1.0 — 2026-12-25
 

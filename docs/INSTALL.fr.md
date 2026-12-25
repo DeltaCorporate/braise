@@ -14,9 +14,9 @@ Rien à cloner ni à construire : le serveur télécharge l'image d'une [version
 
 ```sh
 mkdir braise && cd braise
-curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.1.0/compose.yaml
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.2.0/compose.yaml
 cat > .env <<'EOF'
-BRAISE_VERSION=1.1.0
+BRAISE_VERSION=1.2.0
 BRAISE_HOSTS=coffre.exemple.fr
 BRAISE_BIND=192.168.1.20
 BRAISE_PROXY=192.168.1.10
@@ -35,7 +35,7 @@ Crée la clé maîtresse :
 
 ```sh
 mkdir -m 700 secrets
-docker run --rm ghcr.io/deltacorporate/braise:1.1.0 keygen > secrets/master.key
+docker run --rm ghcr.io/deltacorporate/braise:1.2.0 keygen > secrets/master.key
 cat secrets/master.key
 ```
 
@@ -82,7 +82,7 @@ Dans **Applications**, clique sur **Brancher une application**. Le jeton n'est m
 Dans le `Dockerfile`, trois ajouts, les deux premiers avant `USER` :
 
 ```dockerfile
-COPY --from=ghcr.io/deltacorporate/braise:1.1.0 /braise /usr/local/bin/braise
+COPY --from=ghcr.io/deltacorporate/braise:1.2.0 /braise /usr/local/bin/braise
 RUN mkdir -m 700 /var/cache/braise && chown node /var/cache/braise
 CMD ["braise", "run", "--", "node", "app.mjs"]
 ```
@@ -167,7 +167,7 @@ Si le proxy tourne dans Docker sur la même machine, le coffre peut n'ouvrir auc
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.proxy.yaml
-   BRAISE_VERSION=1.1.0
+   BRAISE_VERSION=1.2.0
    BRAISE_HOSTS=coffre.exemple.fr
    BRAISE_BIND=127.0.0.1
    ```

@@ -14,9 +14,9 @@ Nothing to clone or build: the server downloads the image of a [published versio
 
 ```sh
 mkdir braise && cd braise
-curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.1.0/compose.yaml
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.2.0/compose.yaml
 cat > .env <<'EOF'
-BRAISE_VERSION=1.1.0
+BRAISE_VERSION=1.2.0
 BRAISE_HOSTS=vault.example.com
 BRAISE_BIND=192.168.1.20
 BRAISE_PROXY=192.168.1.10
@@ -35,7 +35,7 @@ Create the master key:
 
 ```sh
 mkdir -m 700 secrets
-docker run --rm ghcr.io/deltacorporate/braise:1.1.0 keygen > secrets/master.key
+docker run --rm ghcr.io/deltacorporate/braise:1.2.0 keygen > secrets/master.key
 cat secrets/master.key
 ```
 
@@ -82,7 +82,7 @@ In « Applications », click « Brancher une application ». The token is shown 
 In the `Dockerfile`, three additions, the first two before `USER`:
 
 ```dockerfile
-COPY --from=ghcr.io/deltacorporate/braise:1.1.0 /braise /usr/local/bin/braise
+COPY --from=ghcr.io/deltacorporate/braise:1.2.0 /braise /usr/local/bin/braise
 RUN mkdir -m 700 /var/cache/braise && chown node /var/cache/braise
 CMD ["braise", "run", "--", "node", "app.mjs"]
 ```
@@ -167,7 +167,7 @@ If the proxy runs in Docker on the same machine, the vault can open no port at a
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.proxy.yaml
-   BRAISE_VERSION=1.1.0
+   BRAISE_VERSION=1.2.0
    BRAISE_HOSTS=vault.example.com
    BRAISE_BIND=127.0.0.1
    ```

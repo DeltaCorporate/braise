@@ -56,10 +56,10 @@ You need Docker with Compose, and an authenticator application on your phone.
 
 ```sh
 mkdir braise && cd braise
-curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.1.0/compose.yaml
-printf 'BRAISE_VERSION=1.1.0\nBRAISE_HOSTS=localhost\nBRAISE_BIND=127.0.0.1\n' > .env
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.2.0/compose.yaml
+printf 'BRAISE_VERSION=1.2.0\nBRAISE_HOSTS=localhost\nBRAISE_BIND=127.0.0.1\n' > .env
 mkdir -m 700 secrets
-docker run --rm ghcr.io/deltacorporate/braise:1.1.0 keygen > secrets/master.key
+docker run --rm ghcr.io/deltacorporate/braise:1.2.0 keygen > secrets/master.key
 docker compose up -d --wait
 docker compose logs braise | grep "first launch"
 ```
@@ -71,7 +71,7 @@ Open `https://localhost:8443` and type the code. Your browser warns about the ce
 ## Connect an application
 
 ```dockerfile
-COPY --from=ghcr.io/deltacorporate/braise:1.1.0 /braise /usr/local/bin/braise
+COPY --from=ghcr.io/deltacorporate/braise:1.2.0 /braise /usr/local/bin/braise
 CMD ["braise", "run", "--", "node", "app.mjs"]
 ```
 
