@@ -37,13 +37,12 @@ Changing one variable often means editing a `.env` on a server, or a commit, a p
 ## How it works
 
 ```mermaid
-flowchart LR
-  you([You]) -->|HTTPS| proxy[Your HTTPS proxy]
-  proxy --> vault[(Braise<br>one container, SQLite)]
-  subgraph container[Container of your application]
+flowchart TB
+  you([You]) -->|change a value| vault[(Braise)]
+  vault -->|WebSocket, through your HTTPS proxy| run
+  subgraph container [Container of your application]
     run[braise run] -->|variables, restarts| app[your command]
   end
-  run <-->|WebSocket| proxy
 ```
 
 `braise` is one small program copied into the image of your application. It is not another container. It reads the variables, starts your command, then stays connected to receive the changes.
