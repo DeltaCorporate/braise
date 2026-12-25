@@ -1,0 +1,36 @@
+name: Bug
+description: Something does not work / Quelque chose ne marche pas
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Remove every secret, token and code first.** English or French. / **Retire d'abord tout secret, jeton ou code.** En français ou en anglais."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Braise
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      description: System, proxy, browser, language of the application
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
