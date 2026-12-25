@@ -1,6 +1,6 @@
 # Sécurité
 
-Pour signaler une faille : onglet **Security** du dépôt GitHub, « Report a vulnerability ». Pas de ticket public.
+Pour signaler une faille, voir [SECURITY.md](../SECURITY.md). Pas de ticket public.
 
 ## Ce qui est protégé
 
@@ -37,7 +37,7 @@ Une valeur n'apparaît jamais dans un journal, une erreur du serveur, une adress
 
 1. Ne jamais publier le port sur Internet.
 2. Garder la clé maîtresse à part des sauvegardes.
-3. Récupérer `ca.pem` depuis la machine du coffre.
+3. Sans proxy : récupérer `ca.pem` depuis la machine du coffre.
 4. Sortir les sauvegardes de la machine.
 
 ## Revue avant la v1.0.0

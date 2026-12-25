@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Vulnerability / Faille de sécurité
+    url: https://github.com/DeltaCorporate/braise/security/policy
+    about: Never in a public issue. / Jamais dans un ticket public.

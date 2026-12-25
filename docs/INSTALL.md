@@ -1,234 +1,213 @@
-# Installer Braise
+# Install Braise
 
-Il faut Docker avec Compose, et un téléphone avec une application de codes (Aegis, 2FAS, Google Authenticator…). Compte cinq minutes.
+English · [Français](INSTALL.fr.md)
 
-## 1. Le coffre
+The recommended setup: the vault on a private network, behind your HTTPS proxy (Nginx Proxy Manager, Caddy, Traefik…). The proxy handles the certificate, so there is nothing to install on your devices. No proxy? See [Without a proxy](#without-a-proxy).
 
-Rien à cloner ni à construire : le serveur télécharge l'image d'une version publiée.
+You need Docker with Compose, a domain name and an authenticator application on your phone (Aegis, 2FAS, Google Authenticator…).
+
+In the examples, the vault is on `192.168.1.20`, the proxy on `192.168.1.10`, and the name is `vault.example.com`. The interface is in French: its labels are quoted as they appear.
+
+## 1. The vault
+
+Nothing to clone or build: the server downloads the image of a [published version](https://github.com/DeltaCorporate/braise/releases).
 
 ```sh
 mkdir braise && cd braise
-curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.0.0/compose.yaml
-```
-
-Crée un fichier `.env` à côté :
-
-```sh
-BRAISE_VERSION=1.0.0
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.1.0/compose.yaml
+cat > .env <<'EOF'
+BRAISE_VERSION=1.1.0
+BRAISE_HOSTS=vault.example.com
 BRAISE_BIND=192.168.1.20
-BRAISE_HOSTS=192.168.1.20,coffre.lan,braise
+BRAISE_PROXY=192.168.1.10
+BRAISE_PROXY_TLS=on
+EOF
 ```
 
-- `BRAISE_VERSION` : la [version](https://github.com/DeltaCorporate/braise/releases) installée. `1` suit toutes les 1.x, un numéro complet ne bouge pas.
-- `BRAISE_BIND` : l'adresse **privée** de la machine (réseau local ou VPN), par exemple `192.168.1.20`. Jamais `0.0.0.0` : Docker contourne la plupart des pare-feu.
-- `BRAISE_HOSTS` : les noms et adresses que tu taperas, par exemple `192.168.1.20,coffre.lan,braise`. Garde `braise` si des applications tournent sur la même machine.
+- `BRAISE_HOSTS`: the name you will type.
+- `BRAISE_BIND`: the **private** address of this machine. Never `0.0.0.0`: Docker goes around most firewalls.
+- `BRAISE_PROXY`: the address of the proxy. The vault drops every other connection.
+- `BRAISE_PROXY_TLS=on`: the link between the proxy and the vault stays encrypted.
 
-Crée la clé maîtresse :
+Is the proxy in Docker on the same machine? Read [Proxy on the same machine](#proxy-on-the-same-machine) first.
+
+Create the master key:
 
 ```sh
-mkdir -p -m 700 secrets
-docker run --rm ghcr.io/deltacorporate/braise:1.0.0 keygen > secrets/master.key
+mkdir -m 700 secrets
+docker run --rm ghcr.io/deltacorporate/braise:1.1.0 keygen > secrets/master.key
+cat secrets/master.key
 ```
 
-Sous Linux, donne le fichier à l'utilisateur du conteneur (inutile avec Docker Desktop) :
+**Copy this key into your password manager.** Without it, nobody can read the database or the backups, you included.
 
 ```sh
-sudo chown 65532 secrets/master.key && sudo chmod 400 secrets/master.key
-```
-
-**Copie cette clé dans ton gestionnaire de mots de passe.** Sans elle, la base et les sauvegardes sont illisibles, pour toi aussi.
-
-```sh
+sudo chown 65532 secrets/master.key && sudo chmod 400 secrets/master.key   # Linux only
 docker compose up -d --wait
 docker compose logs braise | grep "first launch"
 ```
 
-La dernière ligne donne le code de premier lancement.
+The last line gives the first launch code.
 
-## 2. Ton compte
+## 2. The proxy
 
-Récupère le certificat **depuis la machine du coffre** : la demande ne traverse alors aucun réseau.
+In your local DNS, point `vault.example.com` to the **proxy**. Then, in Nginx Proxy Manager:
 
-```sh
-curl -k https://192.168.1.20:8443/ca.pem -o secrets/braise_ca.pem
-```
+| Setting | Value |
+| --- | --- |
+| Scheme, Forward IP, Port | `https`, `192.168.1.20`, `8443` |
+| Websockets Support | on |
+| Cache Assets | off |
+| SSL | a Let's Encrypt certificate through a **DNS Challenge**, and **Force SSL** |
+| Access List | `allow 192.168.1.0/24`, no user, **Satisfy Any** off, **Pass Auth to Upstream** on |
 
-Installe `braise_ca.pem` sur tes appareils, comme autorité de confiance. Il ne vaut que pour les noms de `BRAISE_HOSTS`.
+Applications go through the proxy too: their address must be in the Access List. A password in that list would block them, and without « Pass Auth to Upstream » their token could be removed.
 
-Ouvre `https://192.168.1.20:8443`, tape le code, choisis un mot de passe, scanne le QR code et note les codes de secours. Crée ensuite un projet et importe ton `.env`.
+With another proxy: keep the `Host` header, pass WebSockets, `Authorization` and `X-Forwarded-For`, and accept the certificate that the vault made for itself.
 
-Tu as déjà un proxy HTTPS ? Voir [Derrière Nginx Proxy Manager](#derrière-nginx-proxy-manager).
+**Check from mobile data**, Wi-Fi off: the page must be refused.
 
-## 3. Une application
+## 3. Your account
 
-Dans **Applications**, clique sur **Brancher une application**. Le jeton n'est montré qu'une fois : range-le dans un fichier, un jeton par conteneur.
+Open `https://vault.example.com`, type the first launch code, choose a password, scan the QR code and **write down the recovery codes**. Then create a project and import your `.env`.
 
-Dans le `Dockerfile` de l'application, trois ajouts :
+In « Réglages » then « Sécurité », « Session actuelle » must show the address of your device. If it shows the address of the proxy or a Docker one (`172.…`), the proxy does not see the real addresses and the filters let everything through: do not let the Internet reach that proxy.
+
+## 4. Connect an application
+
+`braise` is a program copied into the image of your application, not another container.
+
+In « Applications », click « Brancher une application ». The token is shown only once: put it in a file, one token per container.
+
+In the `Dockerfile`, three additions, the first two before `USER`:
 
 ```dockerfile
-COPY --from=ghcr.io/deltacorporate/braise:1 /braise /usr/local/bin/braise
+COPY --from=ghcr.io/deltacorporate/braise:1.1.0 /braise /usr/local/bin/braise
 RUN mkdir -m 700 /var/cache/braise && chown node /var/cache/braise
 CMD ["braise", "run", "--", "node", "app.mjs"]
 ```
 
-Remplace `node` par l'utilisateur du conteneur, et la fin par ta commande habituelle. Si l'image a un `ENTRYPOINT`, mets `braise run --` devant lui.
+Replace `node` with the user of the container, and the end with your usual command. If the image has an `ENTRYPOINT`, put `braise run --` in front of it. The image must contain the root certificates: on `slim` or `alpine`, install the `ca-certificates` package if it is missing.
 
-Dans son `compose.yaml` :
+In its `compose.yaml`:
 
 ```yaml
 services:
   app:
     environment:
-      BRAISE_URL: https://192.168.1.20:8443
+      BRAISE_URL: https://vault.example.com
       BRAISE_TOKEN_FILE: /run/secrets/braise_token
-      BRAISE_CA_FILE: /run/secrets/braise_ca
       BRAISE_CACHE_DIR: /var/cache/braise
-    secrets: [braise_token, braise_ca]
+    secrets: [braise_token]
     volumes: ["braise-cache:/var/cache/braise"]
 volumes:
   braise-cache:
 secrets:
   braise_token: { file: ./secrets/app.token }
-  braise_ca: { file: ./secrets/braise_ca.pem }
 ```
 
-Le fichier du jeton doit être lisible par l'utilisateur du conteneur. Au démarrage, l'application passe à « Connectée ». Les variables du coffre l'emportent sur celles du conteneur : retire l'ancien `.env` une fois l'import vérifié.
+The user of the container must be able to read the token file. Once started, the application is shown as « Connectée ». The variables of the vault win over those of the container: remove the old `.env` once you have checked the import. Variables read while the image is built, like those of a front end, do not go through Braise.
 
-### À chaud
+### Live changes
 
-Un programme ne voit jamais changer ses variables d'environnement. Pour un changement à chaud, l'application doit relire un petit fichier en mémoire :
+A program never sees its environment variables change. For a live change, the application must read a small file kept in memory:
 
-- **Node** : copie `node/index.js` dans ton projet ([mode d'emploi](../node/README.md)).
-- **Python** : copie [`examples/python/braise_hot.py`](../examples/python/braise_hot.py).
-- **Autre langage** : le format est décrit en tête du fichier Python. `BRAISE_HOT_SIGNAL=HUP` envoie en plus un signal à chaque changement.
+- **Node**: copy `node/index.js` into your project ([how to use it](../node/README.md)).
+- **Python**: copy [`examples/python/braise_hot.py`](../examples/python/braise_hot.py).
+- **Another language**: the format is described at the top of the Python file. `BRAISE_HOT_SIGNAL=HUP` also sends a signal at each change.
 
-Sinon, laisse la case « à chaud » décochée. Une application qui ne relit rien reste sur « Transmise », jamais sur « Appliquée ».
+Otherwise, leave the « à chaud » box unticked. An application that reads nothing stays on « Transmise » (sent), never « Appliquée » (applied).
 
-### Essayer avec les exemples
+Two complete applications, Node and Python, are in [`examples/`](../examples).
 
-Depuis une copie du dépôt : crée deux applications, `node` et `python`, dans un projet qui contient `GREETING` (à chaud) et `COLOR`. Range les jetons dans `secrets/node.token` et `secrets/python.token`, puis :
+## 5. Back up
 
-```sh
-docker compose -f examples/compose.yaml up -d --build
-curl http://127.0.0.1:8801 http://127.0.0.1:8802
-```
-
-## 4. Sauvegarder
-
-Une copie chiffrée est faite chaque nuit dans le volume, les quatorze dernières sont gardées. **Sors-les de la machine** :
+An encrypted copy is made every night in the volume, and the last fourteen are kept. **Take them out of the machine**:
 
 ```sh
 docker compose cp braise:/data/backups ./backups
 ```
 
-Restaurer remplace la base ; l'ancienne reste à côté :
+Restoring replaces the database; the old one stays next to it:
 
 ```sh
 docker compose stop
-docker compose run --rm -v "$PWD/backups/LE_FICHIER:/copy.db:ro" braise restore /copy.db
+docker compose run --rm -v "$PWD/backups/THE_FILE:/copy.db:ro" braise restore /copy.db
 docker compose up -d --wait
 ```
 
-Sous Linux, donne d'abord le fichier à l'utilisateur du conteneur : `sudo chown 65532 backups/LE_FICHIER`. S'il est encore dans le volume, inutile de le monter : `restore /data/backups/LE_FICHIER` suffit. Les jetons révoqués après la sauvegarde remarchent : révoque-les à nouveau.
+On Linux, first give the file to the user of the container: `sudo chown 65532 backups/THE_FILE`. If it is still in the volume, there is no need to mount it: `restore /data/backups/THE_FILE` is enough. Tokens revoked after the backup work again: revoke them again.
 
-## 5. Au quotidien
+## 6. Day to day
 
-| Besoin | Commande |
+| Need | Command |
 | --- | --- |
-| Mettre à jour | Sauvegarde, change `BRAISE_VERSION` dans `.env`, puis `docker compose pull && docker compose up -d --wait` |
-| Téléphone et codes de secours perdus | `docker compose stop`, `docker compose run --rm braise reset-account`, `docker compose up -d`, puis le nouveau code dans les journaux |
-| Changer la clé maîtresse | Coffre arrêté : `docker compose run --rm -v "$PWD/secrets/new.key:/new.key:ro" braise rekey /new.key`, puis remplace `master.key` |
-| Changer `BRAISE_HOSTS` | Modifie `.env`, relance, puis redonne le nouveau `ca.pem` aux applications et à tes appareils |
+| Update | Read the [changelog](../CHANGELOG.md), back up, change `BRAISE_VERSION` in `.env`, then `docker compose pull && docker compose up -d --wait` |
+| Phone and recovery codes lost | `docker compose stop`, `docker compose run --rm braise reset-account`, `docker compose up -d`, then the new code in the logs |
+| Change the master key | Vault stopped: `docker compose run --rm -v "$PWD/secrets/new.key:/new.key:ro" braise rekey /new.key`, then replace `master.key` |
+| Change the name | Edit `BRAISE_HOSTS` and the proxy, then `docker compose up -d --wait` |
+| Error 502 in the proxy | From the machine of the proxy: `curl -k https://192.168.1.20:8443/healthz`. `ok`: check that the scheme is `https`. Otherwise: a firewall, or a wrong `BRAISE_PROXY` |
 
-## Derrière Nginx Proxy Manager
+## Other setups
 
-Le proxy s'occupe du certificat : rien à installer sur tes appareils. Essayé avec nginx et les mêmes en-têtes.
+### Proxy on the same machine
 
-### Sur une autre machine
+If the proxy runs in Docker on the same machine, the vault can open no port at all: both talk on a private Docker network.
 
-Le coffre reste en HTTPS jusqu'au proxy : rien ne passe en clair entre les deux. Seul `compose.yaml` est utile.
-
-1. Dans `.env`, avec l'adresse du coffre puis celle du proxy :
-
-   ```sh
-   BRAISE_VERSION=1.1.0
-   BRAISE_HOSTS=coffre.exemple.fr
-   BRAISE_BIND=192.168.1.20
-   BRAISE_PROXY=192.168.1.10
-   BRAISE_PROXY_TLS=on
-   ```
-
-   Le coffre coupe toute connexion qui ne vient pas de `BRAISE_PROXY`.
-
-2. `docker compose up -d --wait`.
-
-3. Dans Nginx Proxy Manager, un « Proxy Host » : ton nom, schéma `https`, hôte `192.168.1.20`, port `8443`. La suite est à [Réglages du proxy](#réglages-du-proxy).
-
-nginx chiffre mais ne vérifie pas le certificat du coffre : une machine capable de prendre l'adresse du coffre sur ton réseau pourrait se faire passer pour lui.
-
-### Sur la même machine
-
-1. Télécharge aussi `compose.proxy.yaml`, au même endroit que `compose.yaml`. Dans `.env` :
+1. Also download `compose.proxy.yaml`, next to `compose.yaml`. The `.env` becomes:
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.proxy.yaml
-   BRAISE_VERSION=1.0.0
-   BRAISE_HOSTS=coffre.exemple.fr
+   BRAISE_VERSION=1.1.0
+   BRAISE_HOSTS=vault.example.com
    BRAISE_BIND=127.0.0.1
    ```
 
-   Aucun port n'est publié : `BRAISE_BIND` reste demandé, mais ne sert pas.
+   `BRAISE_BIND` is still required, but not used.
 
-2. `docker compose up -d --wait`, puis relie le conteneur du proxy au réseau du coffre :
+2. After `docker compose up -d --wait`, connect the proxy: `docker network connect braise-proxy CONTAINER_NAME`. To make it last, add `braise-proxy` (`external: true`) to the networks of its `compose.yaml`. Put nothing else there: everything on that network is trusted.
 
-   ```sh
-   docker network connect braise-proxy NOM_DU_CONTENEUR_NPM
-   ```
+3. In the proxy: scheme `http`, host `braise`, port `8443`. The rest does not change. If applications of this machine go through the proxy, allow their Docker network too.
 
-   Pour que ça tienne quand le conteneur est recréé, ajoute `braise-proxy` (`external: true`) aux réseaux de son `compose.yaml`. N'y mets rien d'autre : tout ce qui est sur ce réseau est cru sur parole.
+### Without a proxy
 
-3. Dans Nginx Proxy Manager, un « Proxy Host » : ton nom, schéma `http`, hôte `braise`, port `8443`.
+The vault then makes its own certificate, to be given to your devices and applications.
 
-### Réglages du proxy
+1. In `.env`, remove `BRAISE_PROXY` and `BRAISE_PROXY_TLS`, and put everything you will type in `BRAISE_HOSTS`: `192.168.1.20,vault.lan`.
+2. Get the certificate **from the machine of the vault**, so that the request crosses no network: `curl -k https://192.168.1.20:8443/ca.pem -o secrets/braise_ca.pem`.
+3. Install it on your devices as a trusted authority. It is only valid for the names of `BRAISE_HOSTS`: if you change them, hand it out again.
+4. In each application, add it as a secret and give its path in `BRAISE_CA_FILE`.
 
-1. **Websockets Support** activé, **Cache Assets** désactivé. Onglet SSL : un certificat Let's Encrypt par **DNS Challenge**, et **Force SSL**.
+Do you already have a certificate? Give it with `BRAISE_TLS_CERT` and `BRAISE_TLS_KEY`.
 
-2. Une « Access List » sans utilisateur, seulement `allow 192.168.1.0/24` (ton réseau). Si des applications passent par le proxy depuis la même machine, autorise aussi leur réseau Docker. Un mot de passe dans cette liste bloquerait les lanceurs.
+## Every setting
 
-3. Dans ton DNS local, fais pointer le nom vers l'adresse privée du proxy.
+### Server
 
-**Vérifie depuis la 4G**, Wi-Fi coupé : la page doit être refusée. Vérifie aussi, dans Réglages puis Sécurité, que « Session actuelle » montre l'adresse de ton appareil. Si elle montre une adresse Docker (`172.…`), le proxy ne voit pas les vraies adresses : son filtre et celui du coffre laissent alors tout passer. Dans ce cas, ne laisse pas Internet atteindre ce proxy.
-
-Côté application, `BRAISE_URL` devient `https://coffre.exemple.fr`, et `BRAISE_CA_FILE` ne sert plus.
-
-## Tous les réglages
-
-### Serveur
-
-| Variable | Défaut | Rôle |
+| Variable | Default | Role |
 | --- | --- | --- |
-| `BRAISE_HOSTS` | obligatoire | Noms et adresses acceptés |
-| `BRAISE_NETWORKS` | réseaux privés | Clients acceptés, par exemple `192.168.1.0/24,127.0.0.1` |
-| `BRAISE_TLS_CERT`, `BRAISE_TLS_KEY` | autorité locale | Ton propre certificat |
-| `BRAISE_PROXY` | aucun | Adresse de ton proxy HTTPS : le coffre ne répond plus qu'à lui, en HTTP |
-| `BRAISE_PROXY_TLS` | `off` | `on` garde HTTPS entre le proxy et le coffre. Indispensable s'ils sont sur deux machines |
-| `BRAISE_LISTEN`, `BRAISE_DATA`, `BRAISE_BACKUPS`, `BRAISE_MASTER_KEY_FILE` | ceux de l'image | Chemins et port |
+| `BRAISE_HOSTS` | required | Accepted names and addresses |
+| `BRAISE_NETWORKS` | private networks | Accepted clients, for instance `192.168.1.0/24,127.0.0.1` |
+| `BRAISE_PROXY` | none | Address of your HTTPS proxy: the vault then answers only to it, in HTTP |
+| `BRAISE_PROXY_TLS` | `off` | `on` keeps HTTPS between the proxy and the vault. Essential when they are on two machines |
+| `BRAISE_TLS_CERT`, `BRAISE_TLS_KEY` | local authority | Your own certificate |
+| `BRAISE_LISTEN`, `BRAISE_DATA`, `BRAISE_BACKUPS`, `BRAISE_MASTER_KEY_FILE` | those of the image | Paths and port |
 
-### Lanceur
+### Launcher
 
-| Variable | Défaut | Rôle |
+| Variable | Default | Role |
 | --- | --- | --- |
-| `BRAISE_URL` | obligatoire | Adresse du coffre, en `https://` |
-| `BRAISE_TOKEN_FILE` | obligatoire | Fichier du jeton |
-| `BRAISE_CA_FILE` | autorités du système | Certificat du coffre |
-| `BRAISE_CACHE_DIR` | aucun | Copie chiffrée, pour démarrer quand le coffre est en panne |
-| `BRAISE_HEALTH_URL` | aucun | Adresse à vérifier après un redémarrage, par exemple `http://127.0.0.1:3000/health` |
-| `BRAISE_HEALTH_TIMEOUT` | `1m` | Délai pour répondre à cette adresse |
-| `BRAISE_GRACE` | `10s` | Sans adresse de santé : durée pendant laquelle l'application doit tenir |
-| `BRAISE_STOP_TIMEOUT` | `8s` | Délai pour s'arrêter proprement |
-| `BRAISE_BOOT_TIMEOUT` | `10s` | Attente du coffre avant d'utiliser la copie |
-| `BRAISE_HOT` | actif | `off` coupe les changements à chaud |
-| `BRAISE_HOT_DIR` | `/dev/shm` | Dossier en mémoire du fichier à chaud |
-| `BRAISE_HOT_SIGNAL` | aucun | Signal envoyé à chaque changement à chaud |
+| `BRAISE_URL` | required | Address of the vault, in `https://` |
+| `BRAISE_TOKEN_FILE` | required | File of the token |
+| `BRAISE_CA_FILE` | system authorities | Certificate of the vault, without a proxy |
+| `BRAISE_CACHE_DIR` | none | Encrypted copy, to start while the vault is down |
+| `BRAISE_HEALTH_URL` | none | Address to check after a restart, for instance `http://127.0.0.1:3000/health` |
+| `BRAISE_HEALTH_TIMEOUT` | `1m` | Time given to that address to answer |
+| `BRAISE_GRACE` | `10s` | Without a health address: how long the application must hold |
+| `BRAISE_STOP_TIMEOUT` | `8s` | Time given to stop properly |
+| `BRAISE_BOOT_TIMEOUT` | `10s` | Wait for the vault before using the copy |
+| `BRAISE_HOT` | on | `off` disables live changes |
+| `BRAISE_HOT_DIR` | `/dev/shm` | Folder, in memory, of the live file |
+| `BRAISE_HOT_SIGNAL` | none | Signal sent at each live change |
 
-`braise run --once -- commande` lit les variables puis laisse la place : pour une migration ou une tâche planifiée.
+`braise run --once -- command` reads the variables then steps aside: for a migration or a scheduled task.

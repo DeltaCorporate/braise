@@ -1,0 +1,15 @@
+name: Idea
+description: Something Braise could do / Une idée pour Braise
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you have?
+      description: The need first, then the solution. English or French.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would help?

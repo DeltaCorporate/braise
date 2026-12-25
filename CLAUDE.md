@@ -29,3 +29,4 @@ This repository is **public**. Never write a real secret, a personal address, or
 - The interface speaks French, informal « tu », short sentences. Code, comments and commits are in English (Conventional Commits, no `Co-Authored-By` line).
 - The product name lives in `internal/brand` and `web/src/brand.ts` only.
 - Dependencies are kept to a handful. Adding one needs a line in `docs/DECISIONS.md`.
+- `README` and `docs/INSTALL` exist in English and in French: change both. A visible change gets a line in `CHANGELOG.md`.
