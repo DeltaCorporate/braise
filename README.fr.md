@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logos/Braise-clair.svg">
-    <img src="docs/design/logos/Braise-sombre.svg" alt="Braise" width="240">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logos/Braise-sombre.svg">
+    <img src="docs/design/logos/Braise-clair.svg" alt="Braise" width="240">
   </picture>
 </p>
 
@@ -10,7 +10,7 @@
   Sans commit, sans déploiement. Chez toi, dans un seul conteneur.
 </p>
 
-<p align="center"><a href="README.md">English</a> · Français</p>
+<p align="center"><a href="https://deltacorporate.github.io/braise/fr/"><b>Documentation</b></a> · <a href="README.md">English</a> · Français</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/projet-dark.png">
@@ -46,7 +46,7 @@ Un programme ne voit jamais changer ses variables d'environnement. Pour un chang
 
 ## Commencer
 
-**[Installer Braise →](docs/INSTALL.fr.md)** : le coffre derrière ton proxy HTTPS (Nginx Proxy Manager, Caddy, Traefik), ta première application, les sauvegardes.
+**[Installer Braise →](https://deltacorporate.github.io/braise/fr/install.html)** : le coffre derrière ton proxy HTTPS (Nginx Proxy Manager, Caddy, Traefik), ta première application, les sauvegardes.
 
 ## Est-ce pour toi ?
 

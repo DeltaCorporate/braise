@@ -1,0 +1,75 @@
+<main id="main">
+<section class="hero">
+<h1>Change a variable.<br>The application follows.</h1>
+<div class="say">
+<p>Braise keeps the environment variables of your applications in a vault that you host. Change a value in a web page: the application receives it while it runs, or at the restart you planned. No commit, no deployment.</p>
+<p class="actions"><a class="button" href="install.html">Install the vault</a><a href="connect.html">Connect an application</a></p>
+</div>
+</section>
+<section class="demo" aria-label="Try it: change the greeting" data-sending="Sending…" data-live="Applied. The application did not stop." data-restart="Applied after a restart." data-refused="Refused: 20 characters at most. The previous value is back." data-same="The application already has this value." data-days="3 days" data-seconds="a few seconds" data-restarting="Restarting…">
+<form class="half vault">
+<h2>In Braise</h2>
+<label for="greeting">Value of <code>GREETING</code></label>
+<input id="greeting" value="Hello" maxlength="60" autocomplete="off" spellcheck="false">
+<fieldset>
+<legend class="hidden">Apply</legend>
+<label><input type="radio" name="how" value="live" checked> Live</label>
+<label><input type="radio" name="how" value="restart"> With a restart</label>
+</fieldset>
+<button class="button" type="submit">Apply</button>
+<p class="hint">This application accepts 20 characters at most. Send it more to see what happens.</p>
+</form>
+<svg class="spark" viewBox="60 56 58 64" aria-hidden="true"><path d="M89 56Q98 79 120 88Q97 97 89 120Q81 97 58 88Q81 79 89 56Z"/></svg>
+<div class="half app">
+<h2>Your application</h2>
+<p class="greeting">Hello</p>
+<p class="process">Process <b>41</b>, up <span>3 days</span></p>
+<p class="answer" role="status"></p>
+</div>
+<p class="note">A demonstration in your browser. Nothing is sent.</p>
+</section>
+<section class="pair">
+<div>
+<h2>Put it in front of your command</h2>
+<p><code>braise</code> is one small program copied into the image of your application, not another container. It reads the variables, starts your usual command, then stays connected. Any language works, and your code does not change. Only live changes need it to read <a href="live.html">a small helper</a>.</p>
+<p><a href="connect.html">See the complete setup</a></p>
+</div>
+<div class="code"><pre tabindex="0"><code>COPY --from=ghcr.io/deltacorporate/braise:1.2.0 /braise /usr/local/bin/braise
+CMD ["braise", "run", "--", "node", "app.mjs"]</code></pre><button type="button" data-done="Copied" hidden>Copy</button></div>
+</section>
+<section>
+<h2>What you can count on</h2>
+<dl>
+<div><dt>A bad value undoes itself</dt><dd>If the application refuses a value, or does not come back after the restart, the previous one returns.</dd></div>
+<div><dt>One interruption, when you choose</dt><dd>Changes that need a restart wait together, until 22:00 for instance.</dd></div>
+<div><dt>The vault can go down</dt><dd>Your applications keep running, and can start from an encrypted copy on their machine.</dd></div>
+<div><dt>Each service sees its own secrets</dt><dd>A variable is global, or belongs to one application. The others do not even learn its name.</dd></div>
+<div><dt>Small</dt><dd>About 13 MB of memory for the vault and 10 MB per application.</dd></div>
+</dl>
+</section>
+<section>
+<h2>One table for a whole environment</h2>
+<p>What is live, what waits, what was refused, and by which application. The interface is in French only for now.</p>
+<div class="shot">{{picture projet "The variables of a project: one applied live, one waiting for a restart at 22:00, one refused by the application"}}</div>
+</section>
+<section class="pair" id="try">
+<div>
+<h2>Try it on your computer</h2>
+<p>You need Docker with Compose, and an authenticator application on your phone.</p>
+<p>Open <code>https://localhost:8443</code> and type the code. Your browser warns about the certificate: for this trial, the vault made its own. A real installation goes behind your HTTPS proxy, without any warning.</p>
+</div>
+<div class="code"><pre tabindex="0"><code>mkdir braise &amp;&amp; cd braise
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.2.0/compose.yaml
+printf 'BRAISE_VERSION=1.2.0\nBRAISE_HOSTS=localhost\nBRAISE_BIND=127.0.0.1\n' &gt; .env
+mkdir -m 700 secrets
+docker run --rm ghcr.io/deltacorporate/braise:1.2.0 keygen &gt; secrets/master.key
+docker compose up -d --wait
+docker compose logs braise | grep "first launch"</code></pre><button type="button" data-done="Copied" hidden>Copy</button></div>
+</section>
+<section class="fit">
+<h2>Is it for you?</h2>
+<p>Braise is made for one person, or a small team sharing one account, with a few servers on a private network.</p>
+<p>It has no user roles, no high availability and no rotation of secrets. Never expose it to the Internet.</p>
+<p><a href="security.html">Read what is protected, and what is not</a></p>
+</section>
+</main>

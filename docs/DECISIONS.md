@@ -117,3 +117,7 @@ Un projet a souvent un service qui garde des secrets et d'autres qui ne doivent 
 - **Une globale supprimée** n'est signalée qu'aux applications qui ont pu la connaître. Une application créée ensuite n'apprend pas son nom.
 
 Le protocole ne change pas : les lanceurs 1.0 et 1.1 conviennent. Une base plus ancienne s'ouvre avec toutes ses variables en globales. Le retour à une version antérieure demande la sauvegarde faite avant.
+
+## 25. Le site de documentation sort des mêmes fichiers que le dépôt
+
+`docs/guide` contient les pages en Markdown, lisibles sur GitHub. `docs/site/build.mjs` en fait le site publié, et refuse un lien ou un titre qui n'existe pas. Une seule dépendance de construction, `marked`, au lieu d'un générateur de sites complet. Prix : pas de recherche, à revoir si le guide grossit. Rien de tout cela n'entre dans l'image.

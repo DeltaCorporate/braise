@@ -4,6 +4,8 @@ package brand
 const (
 	// Name is shown to humans.
 	Name = "Braise"
+	// Docs is the address of the guide.
+	Docs = "https://deltacorporate.github.io/braise/"
 	// Slug is used in file names, cookies and headers.
 	Slug = "braise"
 	// EnvPrefix starts every environment variable reserved by the product.

@@ -4,7 +4,12 @@ test.setTimeout(60_000);
 
 test("globals for all, the rest for one application", async ({ page, vault }) => {
   const shot = async (name: string) => {
-    if (process.env.LOOK) await page.screenshot({ path: `../e2e/.tmp/look/niveaux-${name}.png` });
+    if (!process.env.LOOK) return;
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+      await page.waitForTimeout(80);
+      await page.screenshot({ path: `../e2e/.tmp/look/niveaux-${name}-${theme}.png` });
+    }
   };
   await vault.createAccount();
   await vault.createProject("Atlas");
