@@ -25,6 +25,7 @@ test("the server goes away and comes back", async ({ page, vault }) => {
   await page.getByLabel("Heure", { exact: true }).fill("14:50");
   await page.getByRole("button", { name: "Confirmer" }).click();
   await expect(vault.state("PORT_MODE")).toContainText("14:50");
+  await expect.poll(() => app.log()).toContain("restart planned"); // the launcher has it too
 
   await vault.stopServer();
   await expect(page.getByText("Connexion au serveur perdue")).toBeVisible();
