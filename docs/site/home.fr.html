@@ -1,0 +1,75 @@
+<main id="main">
+<section class="hero">
+<h1>Change une variable.<br>L’application suit.</h1>
+<div class="say">
+<p>Braise garde les variables d’environnement de tes applications dans un coffre que tu héberges. Change une valeur dans une page web : l’application la reçoit pendant qu’elle tourne, ou au redémarrage que tu as prévu. Sans commit, sans déploiement.</p>
+<p class="actions"><a class="button" href="install.html">Installer le coffre</a><a href="connect.html">Brancher une application</a></p>
+</div>
+</section>
+<section class="demo" aria-label="Essaie : change le message" data-sending="Envoi…" data-live="Appliquée. L’application ne s’est pas arrêtée." data-restart="Appliquée après un redémarrage." data-refused="Refusée : 20 caractères au plus. L’ancienne valeur est revenue." data-same="L’application a déjà cette valeur." data-days="3 jours" data-seconds="quelques secondes" data-restarting="Redémarrage…">
+<form class="half vault">
+<h2>Dans Braise</h2>
+<label for="greeting">Valeur de <code>GREETING</code></label>
+<input id="greeting" value="Bonjour" maxlength="60" autocomplete="off" spellcheck="false">
+<fieldset>
+<legend class="hidden">Appliquer</legend>
+<label><input type="radio" name="how" value="live" checked> À chaud</label>
+<label><input type="radio" name="how" value="restart"> Au redémarrage</label>
+</fieldset>
+<button class="button" type="submit">Appliquer</button>
+<p class="hint">Cette application accepte 20 caractères au plus. Envoie-lui plus long pour voir.</p>
+</form>
+<svg class="spark" viewBox="60 56 58 64" aria-hidden="true"><path d="M89 56Q98 79 120 88Q97 97 89 120Q81 97 58 88Q81 79 89 56Z"/></svg>
+<div class="half app">
+<h2>Ton application</h2>
+<p class="greeting">Bonjour</p>
+<p class="process">Processus <b>41</b>, lancé depuis <span>3 jours</span></p>
+<p class="answer" role="status"></p>
+</div>
+<p class="note">Une démonstration dans ton navigateur. Rien n’est envoyé.</p>
+</section>
+<section class="pair">
+<div>
+<h2>Mets-le devant ta commande</h2>
+<p><code>braise</code> est un petit programme copié dans l’image de ton application, pas un conteneur de plus. Il lit les variables, lance ta commande habituelle, puis reste connecté. Tous les langages conviennent, et ton code ne change pas. Seuls les changements à chaud lui demandent de lire <a href="live.html">un petit module</a>.</p>
+<p><a href="connect.html">Voir le montage complet</a></p>
+</div>
+<div class="code"><pre tabindex="0"><code>COPY --from=ghcr.io/deltacorporate/braise:1.2.0 /braise /usr/local/bin/braise
+CMD ["braise", "run", "--", "node", "app.mjs"]</code></pre><button type="button" data-done="Copié" hidden>Copier</button></div>
+</section>
+<section>
+<h2>Ce sur quoi tu peux compter</h2>
+<dl>
+<div><dt>Une mauvaise valeur s’annule toute seule</dt><dd>Si l’application refuse une valeur, ou ne revient pas après le redémarrage, l’ancienne est remise.</dd></div>
+<div><dt>Une seule coupure, à ton heure</dt><dd>Les changements qui demandent un redémarrage attendent ensemble, jusqu’à 22 h par exemple.</dd></div>
+<div><dt>Le coffre peut tomber</dt><dd>Tes applications continuent de tourner, et peuvent démarrer avec une copie chiffrée gardée sur leur machine.</dd></div>
+<div><dt>Chaque service voit ses propres secrets</dt><dd>Une variable est globale, ou propre à une application. Les autres n’en connaissent même pas le nom.</dd></div>
+<div><dt>Petit</dt><dd>Environ 13 Mo de mémoire pour le coffre et 10 Mo par application.</dd></div>
+</dl>
+</section>
+<section>
+<h2>Un tableau pour tout un environnement</h2>
+<p>Ce qui est actif, ce qui attend, ce qui a été refusé, et par quelle application.</p>
+<div class="shot">{{picture projet "Les variables d’un projet : une appliquée à chaud, une en attente d’un redémarrage à 22 h, une refusée par l’application"}}</div>
+</section>
+<section class="pair" id="try">
+<div>
+<h2>Essaie sur ton ordinateur</h2>
+<p>Il te faut Docker avec Compose, et une application de codes sur ton téléphone.</p>
+<p>Ouvre <code>https://localhost:8443</code> et tape le code. Ton navigateur se plaint du certificat : pour cet essai, le coffre a fait le sien. Une vraie installation passe derrière ton proxy HTTPS, sans aucune alerte.</p>
+</div>
+<div class="code"><pre tabindex="0"><code>mkdir braise &amp;&amp; cd braise
+curl -fLO https://github.com/DeltaCorporate/braise/releases/download/v1.2.0/compose.yaml
+printf 'BRAISE_VERSION=1.2.0\nBRAISE_HOSTS=localhost\nBRAISE_BIND=127.0.0.1\n' &gt; .env
+mkdir -m 700 secrets
+docker run --rm ghcr.io/deltacorporate/braise:1.2.0 keygen &gt; secrets/master.key
+docker compose up -d --wait
+docker compose logs braise | grep "first launch"</code></pre><button type="button" data-done="Copié" hidden>Copier</button></div>
+</section>
+<section class="fit">
+<h2>Est-ce pour toi ?</h2>
+<p>Braise est fait pour une personne, ou une petite équipe qui partage un compte, avec quelques serveurs sur un réseau privé.</p>
+<p>Il n’a ni rôles, ni haute disponibilité, ni rotation des secrets. Ne l’expose jamais à Internet.</p>
+<p><a href="security.html">Lire ce qui est protégé, et ce qui ne l’est pas</a></p>
+</section>
+</main>

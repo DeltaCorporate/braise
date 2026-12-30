@@ -30,9 +30,10 @@ Open `https://localhost:8443`, accept the local certificate and type the code sh
 | --- | --- | --- |
 | `make check` | Format, vet, Go tests with the race detector, web and Node checks | Before every pull request |
 | `make e2e` | The real programs in a real browser, on a fixed clock | When a journey changes |
+| `make site` | The documentation site, in `docs/site/dist`, and its links | When `docs/guide` changes |
 | `make e2e-image` | The image, the Compose file and the examples | When the delivery changes |
 
-The browser tests need Chromium once: `cd e2e && pnpm install && pnpm exec playwright install chromium`. The CI runs all three.
+The browser tests need Chromium once: `cd e2e && pnpm install && pnpm exec playwright install chromium`. The CI runs all of them.
 
 ## Find your way
 
@@ -46,6 +47,7 @@ The browser tests need Chromium once: `cd e2e && pnpm install && pnpm exec playw
 | `internal/proto` | Messages shared by both sides |
 | `web/` | The interface, in Preact |
 | `e2e/` | Browser tests |
+| `docs/guide`, `docs/site` | The guide in both languages, and the site made from it |
 | `docs/design` | The reference mock-up, read-only |
 
 [docs/DECISIONS.md](docs/DECISIONS.md) (French) says why things are the way they are.

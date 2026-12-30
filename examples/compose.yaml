@@ -1,4 +1,4 @@
-# Two demonstration applications, on the same machine as the vault. See docs/INSTALL.md.
+# Two demonstration applications, on the same machine as the vault. See docs/guide/en/connect.md.
 x-app: &app
   restart: unless-stopped
   read_only: true

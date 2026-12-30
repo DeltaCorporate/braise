@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logos/Braise-clair.svg">
-    <img src="docs/design/logos/Braise-sombre.svg" alt="Braise" width="240">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logos/Braise-sombre.svg">
+    <img src="docs/design/logos/Braise-clair.svg" alt="Braise" width="240">
   </picture>
 </p>
 
@@ -16,7 +16,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DeltaCorporate/braise" alt="MIT licence"></a>
 </p>
 
-<p align="center">English · <a href="README.fr.md">Français</a></p>
+<p align="center"><a href="https://deltacorporate.github.io/braise/"><b>Documentation</b></a> · English · <a href="README.fr.md">Français</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/projet-dark.png">
@@ -66,7 +66,7 @@ docker compose logs braise | grep "first launch"
 
 Open `https://localhost:8443` and type the code. Your browser warns about the certificate: for this trial, the vault made its own. A real installation goes behind your HTTPS proxy, without any warning.
 
-**[Install it for real →](docs/INSTALL.md)**
+**[Install it for real →](https://deltacorporate.github.io/braise/install.html)**
 
 ## Connect an application
 
@@ -81,7 +81,7 @@ environment:
   BRAISE_TOKEN_FILE: /run/secrets/braise_token
 ```
 
-The [guide](docs/INSTALL.md#4-connect-an-application) adds the token and the local copy.
+The [guide](https://deltacorporate.github.io/braise/connect.html) adds the token and the local copy.
 
 ## Is it for you?
 
@@ -91,7 +91,7 @@ Braise is made for one person, or a small team sharing one account, with a few s
 
 | | |
 | --- | --- |
-| [Installation](docs/INSTALL.md) | Proxy, applications, backups, updates, every setting |
+| **[The guide](https://deltacorporate.github.io/braise/)** | Install, connect an application, back up, update, every setting |
 | [Security](docs/SECURITY.md) (French) | What is protected, what is not, and the review |
 | [Decisions](docs/DECISIONS.md) (French) | Each technical choice, its reason and its price |
 | [Changelog](CHANGELOG.md) | What changes in each version |

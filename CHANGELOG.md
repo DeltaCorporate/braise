@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- Documentation site: https://deltacorporate.github.io/braise/, in English and in French, with a guide for projects made of several services.
+
 ## 1.2.0 — 2026-12-25
 
 ### Added

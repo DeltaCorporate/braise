@@ -1,0 +1,12 @@
+{
+  "name": "braise-site",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.1.2",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "marked": "18.4.5"
+  }
+}

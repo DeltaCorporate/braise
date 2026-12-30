@@ -45,7 +45,8 @@ const usage = `Usage: braise-server [command]
   health                 ask the running server if it is alive
   version                print the version
 
-Settings come from the environment, see docs/INSTALL.md.
+Settings come from the environment, see
+` + brand.Docs + `settings.html
 `
 
 func main() {
