@@ -469,6 +469,7 @@ func (s *supervisor) checkAnswer() {
 
 // schedule arms the planned restart, or runs it when its time has passed.
 func (s *supervisor) schedule() {
+	known := s.planAt
 	s.planCh, s.planAt = nil, 0
 	if s.mem.State == nil || s.mem.State.Plan == nil {
 		return
@@ -477,6 +478,9 @@ func (s *supervisor) schedule() {
 	wait := time.Duration(at-s.serverNow()) * time.Millisecond
 	if wait > 0 {
 		s.planCh, s.planAt = s.clock.After(wait), at
+		if at != known {
+			slog.Info("restart planned, it no longer needs the server", "at", time.UnixMilli(at).UTC().Format(time.RFC3339))
+		}
 		return
 	}
 	s.setState(&proto.State{App: s.mem.State.App, Vars: s.mem.State.Plan.Vars})

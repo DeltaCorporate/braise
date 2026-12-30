@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 ### Added
 
 - Documentation site: https://deltacorporate.github.io/braise/, in English and in French, with a guide for projects made of several services.
+- The launcher logs the time of a planned restart as soon as it receives it.
 
 ## 1.2.0 — 2026-12-25
 
