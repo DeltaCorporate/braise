@@ -50,6 +50,7 @@ export class Vault {
   private server?: ChildProcess;
   private logText = "";
   private children: ChildProcess[] = [];
+  readonly launchers: (() => string)[] = [];
 
   private constructor(
     readonly dir: string,
@@ -154,6 +155,7 @@ export class Vault {
     });
     this.children.push(child);
     let text = "";
+    this.launchers.push(() => text);
     for (const s of [child.stdout, child.stderr]) s.on("data", (d) => (text += d));
     return {
       sees: async (variable) => (await fetch(`http://127.0.0.1:${port}/${variable}`)).json(),
@@ -280,7 +282,10 @@ export const test = base.extend<{ vault: Vault }>({
     page.on("pageerror", (e) => problems.push(e.message));
     await use(vault);
     await vault.close();
-    if (info.status !== "passed") await info.attach("server log", { body: vault.log() });
+    if (info.status !== "passed") {
+      await info.attach("server log", { body: vault.log() });
+      await info.attach("launcher logs", { body: vault.launchers.map((log) => log()).join("\n---\n") });
+    }
     expect(problems, "errors in the console of the browser").toEqual([]);
   },
 });

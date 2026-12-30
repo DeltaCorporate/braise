@@ -1,4 +1,4 @@
-import { expect, test } from "../harness";
+import { type Demo, expect, test } from "../harness";
 
 test.setTimeout(60_000);
 
@@ -14,10 +14,13 @@ test("globals for all, the rest for one application", async ({ page, vault }) =>
   await vault.createAccount();
   await vault.createProject("Atlas");
   await vault.importLines("SHARED=all\nMODE=slow", ["SHARED"]);
+  const started = (app: Demo) => expect.poll(() => app.sees("SHARED").catch(() => null)).toMatchObject({ start: "all" });
   const api = await vault.demo(await vault.createApp("atlas-api"));
+  // Creating the next one takes a new code, thirty seconds later: a launcher waits ten for the vault.
+  await started(api);
   await page.getByRole("button", { name: "Atlas", exact: true }).click();
   const web = await vault.demo(await vault.createApp("atlas-web"));
-  for (const app of [api, web]) await expect.poll(() => app.sees("SHARED").catch(() => null)).toMatchObject({ start: "all" });
+  await started(web);
   await page.getByRole("button", { name: "Atlas", exact: true }).click();
   await expect(vault.state("SHARED")).toContainText("Appliquée");
   const pid = { api: (await api.sees("X")).pid, web: (await web.sees("X")).pid };
