@@ -190,9 +190,13 @@ func (d *demo) command(args ...string) *exec.Cmd {
 	return cmd
 }
 
+// run starts the launcher and waits for the application itself. The server may call a value
+// applied before that: a test that stops the application at once would find no trace of it.
 func (d *demo) run() {
 	d.t.Helper()
+	before := len(d.events("start"))
 	d.start(d.command())
+	d.wait("start of the application", func() bool { return len(d.events("start")) > before })
 }
 
 func (d *demo) start(cmd *exec.Cmd) {
