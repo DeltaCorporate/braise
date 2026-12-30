@@ -31,7 +31,7 @@ func System() Clock {
 	go func() {
 		for range time.Tick(10 * time.Millisecond) {
 			if t, ok := read(); ok && t.After(c.Now()) {
-				c.Set(t)
+				c.Jump(t)
 			}
 		}
 	}()

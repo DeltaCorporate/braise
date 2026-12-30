@@ -90,6 +90,17 @@ func (c *Fake) Set(t time.Time) {
 	}
 }
 
+// Jump moves the clock to t at once, then fires what was due. Nobody sees a time in between:
+// a program that is not in step with the test could read it, and arm its next timer too late.
+func (c *Fake) Jump(t time.Time) {
+	c.mu.Lock()
+	if t.After(c.now) {
+		c.now = t
+	}
+	c.mu.Unlock()
+	c.Set(t)
+}
+
 // Advance moves the clock forward by d.
 func (c *Fake) Advance(d time.Duration) { c.Set(c.Now().Add(d)) }
 
